@@ -1,0 +1,40 @@
+const router = require('express').Router();
+const controller = require('../controllers/reportController');
+const asyncHandler = require('../utils/asyncHandler');
+const { validate, RULES: R } = require('../middlewares/validate');
+const { authMiddleware } = require('../middlewares/auth');
+
+const PERIODS = ['WEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY'];
+
+router.use(authMiddleware);
+
+const dateQuery = {
+    from: [R.date('Từ ngày')],
+    to: [R.date('Đến ngày')],
+    month: [],
+    type: [R.oneOf('Loại', ['INCOME', 'EXPENSE'])],
+    limit: [R.int('limit'), R.min('limit', 1), R.max('limit', 50)]
+};
+
+/** @openapi /api/reports/categories: báo cáo theo danh mục */
+router.get('/categories', validate({ query: dateQuery }), asyncHandler(controller.categories));
+
+/** @openapi /api/reports/monthly: báo cáo theo tháng */
+router.get('/monthly', validate({ query: dateQuery }), asyncHandler(controller.monthly));
+
+/** @openapi /api/reports/compare: so sánh kỳ này với kỳ liền trước */
+router.get('/compare', validate({ query: { ...dateQuery, period: [R.oneOf('Kỳ', PERIODS)] } }), asyncHandler(controller.compare));
+
+/** @openapi /api/reports/top-expenses: top khoản chi lớn nhất */
+router.get('/top-expenses', validate({ query: dateQuery }), asyncHandler(controller.topExpenses));
+
+/** @openapi /api/reports/forecast: dự báo chi tiêu cuối tháng */
+router.get('/forecast', validate({ query: dateQuery }), asyncHandler(controller.forecast));
+
+/** @openapi /api/reports/cashflow: dòng tiền theo ngày */
+router.get('/cashflow', validate({ query: dateQuery }), asyncHandler(controller.cashflow));
+
+/** @openapi /api/reports/dashboard: bảng điều khiển tổng hợp */
+router.get('/dashboard', validate({ query: dateQuery }), asyncHandler(controller.dashboard));
+
+module.exports = router;

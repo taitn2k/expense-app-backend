@@ -1,0 +1,64 @@
+const router = require('express').Router();
+const controller = require('../controllers/walletController');
+const asyncHandler = require('../utils/asyncHandler');
+const { validate, RULES: R } = require('../middlewares/validate');
+const { authMiddleware } = require('../middlewares/auth');
+
+const WALLET_TYPES = ['CASH', 'BANK', 'EWALLET', 'CREDIT', 'SAVINGS', 'OTHER'];
+
+router.use(authMiddleware);
+
+router.get('/', asyncHandler(controller.index));
+router.post('/', validate({
+    body: {
+        name: [R.required('Tên ví'), R.maxLength('Tên ví', 80)],
+        type: [R.oneOf('Loại ví', WALLET_TYPES)],
+        currency: [R.currency('Tiền tệ')],
+        opening_balance: [R.number('Số dư ban đầu')]
+    }
+}), asyncHandler(controller.store));
+
+/** @openapi /api/wallets/transfer: chuyển khoản nội bộ, ghi sổ kép (double-entry) */
+router.post('/transfer', validate({
+    body: {
+        from_wallet_id: [R.required('Ví nguồn'), R.int('Ví nguồn')],
+        to_wallet_id: [R.required('Ví đích'), R.int('Ví đích')],
+        amount: [R.required('Số tiền'), R.number('Số tiền'), R.positive('Số tiền')],
+        fee: [R.number('Phí'), R.notNegative('Phí')],
+        transfer_date: [R.date('Ngày chuyển')],
+        client_ref: [R.maxLength('client_ref', 64)]
+    }
+}), asyncHandler(controller.transfer));
+
+router.get('/transfers', asyncHandler(controller.transfers));
+
+/** @openapi /api/wallets/:id/reconcile: đối chiếu số dư thực tế, sinh giao dịch điều chỉnh */
+router.post('/:id/reconcile', validate({
+    body: {
+        actual_balance: [R.required('Số dư thực tế'), R.number('Số dư thực tế')],
+        transaction_date: [R.date('Ngày điều chỉnh')],
+        note: [R.maxLength('Ghi chú', 255)],
+        dry_run: [R.boolean('Xem trước')]
+    }
+}), asyncHandler(controller.reconcile));
+
+router.get('/:id', asyncHandler(controller.show));
+router.put('/:id', validate({
+    body: {
+        name: [R.maxLength('Tên ví', 80)],
+        type: [R.oneOf('Loại ví', WALLET_TYPES)],
+        currency: [R.currency('Tiền tệ')],
+        is_archived: [R.boolean('Lưu trữ')]
+    }
+}), asyncHandler(controller.update));
+router.delete('/:id', asyncHandler(controller.destroy));
+router.get('/:id/ledger', asyncHandler(controller.ledger));
+
+/** @openapi /api/wallets/:id/members: ví chia sẻ gia đình */
+router.get('/:id/members', asyncHandler(controller.members));
+router.post('/:id/members', validate({
+    body: { email: [R.required('Email'), R.email('Email')] }
+}), asyncHandler(controller.addMember));
+router.delete('/:id/members/:memberId', asyncHandler(controller.removeMember));
+
+module.exports = router;

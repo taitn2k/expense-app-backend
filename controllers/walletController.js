@@ -1,0 +1,65 @@
+const walletService = require('../services/walletService');
+
+/** GET /api/wallets */
+async function index(req, res) {
+    res.json(await walletService.listWallets(req.user.user_id, req.query));
+}
+
+/** POST /api/wallets */
+async function store(req, res) {
+    const result = await walletService.createWallet(req.user.user_id, req.body);
+    res.status(201).json({ message: 'Đã tạo ví', ...result });
+}
+
+/** GET /api/wallets/:id */
+async function show(req, res) {
+    res.json(await walletService.getWallet(req.user.user_id, req.params.id));
+}
+
+/** PUT /api/wallets/:id */
+async function update(req, res) {
+    res.json(await walletService.updateWallet(req.user.user_id, req.params.id, req.body));
+}
+
+/** DELETE /api/wallets/:id - lưu trữ ví (giữ lịch sử giao dịch) */
+async function destroy(req, res) {
+    res.json(await walletService.archiveWallet(req.user.user_id, req.params.id));
+}
+
+/** POST /api/wallets/transfer - chuyển khoản nội bộ, ghi sổ kép */
+async function transfer(req, res) {
+    const result = await walletService.transfer(req.user.user_id, req.body);
+    res.status(201).json(result);
+}
+
+/** GET /api/wallets/transfers */
+async function transfers(req, res) {
+    res.json(await walletService.listTransfers(req.user.user_id, req.query));
+}
+
+/** GET /api/wallets/:id/ledger - sổ cái bút toán kép của ví */
+async function ledger(req, res) {
+    res.json(await walletService.listLedger(req.user.user_id, req.params.id, req.query));
+}
+
+/** GET /api/wallets/:id/members */
+async function members(req, res) {
+    res.json(await walletService.listMembers(req.user.user_id, req.params.id));
+}
+
+/** POST /api/wallets/:id/members - chia sẻ ví cho thành viên gia đình theo email */
+async function addMember(req, res) {
+    res.json(await walletService.addMember(req.user.user_id, req.params.id, { email: req.body.email }));
+}
+
+/** DELETE /api/wallets/:id/members/:memberId */
+async function removeMember(req, res) {
+    res.json(await walletService.removeMember(req.user.user_id, req.params.id, req.params.memberId));
+}
+
+/** POST /api/wallets/:id/reconcile - đối chiếu số dư thực tế và sinh bút toán điều chỉnh */
+async function reconcile(req, res) {
+    res.json(await walletService.reconcile(req.user.user_id, req.params.id, req.body));
+}
+
+module.exports = { index, store, show, update, destroy, transfer, transfers, ledger, members, addMember, removeMember, reconcile };

@@ -1,0 +1,12 @@
+# Bí mật cấu hình - không bao giờ commit
+.env
+.env.*
+!.env.example
+
+# Thư mục phụ thuộc
+node_modules/
+
+# Log và file tạm
+npm-debug.log*
+*.log
+.DS_Store

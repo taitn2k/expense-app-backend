@@ -1,0 +1,35 @@
+{
+  "data": [],
+  "decisions": [],
+  "features": [
+    {
+      "id": "feature:backend-hardening",
+      "paths": [
+        ".env"
+      ],
+      "tests": [],
+      "updatedAt": 1796226923695
+    }
+  ],
+  "flows": [],
+  "modules": [
+    {
+      "dependsOn": [],
+      "id": "root",
+      "paths": [
+        ".env.example",
+        ".gitignore",
+        "README.md",
+        "database.sql",
+        "db.js",
+        "package-lock.json",
+        "package.json",
+        "seed.sql",
+        "server.js"
+      ]
+    }
+  ],
+  "revision": 3,
+  "schema": 1,
+  "spec": "Kept by the host: one module per folder of the project map, each depending on the modules its code imports."
+}

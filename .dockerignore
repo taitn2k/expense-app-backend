@@ -1,0 +1,10 @@
+# Không đưa vào ảnh: bí mật, thư viện cài lại trong ảnh, tệp của máy phát triển
+.env
+.env.*
+node_modules
+.git
+.gitignore
+.flowmap
+tests
+npm-debug.log*
+*.log

@@ -1,0 +1,13 @@
+# Chạy backend trên VPS: docker compose up -d --build
+# Cấu hình thật lấy từ file .env cùng thư mục (copy .env.example thành .env rồi điền).
+services:
+  api:
+    build: .
+    image: so-thu-chi-api:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+    ports:
+      - "3000:3000"
