@@ -18,6 +18,17 @@ function readTrustProxy(raw, fallback) {
     return Number.isFinite(hops) ? hops : true;
 }
 
+/**
+ * URL để job keep-alive tự gọi: ưu tiên KEEP_ALIVE_URL, nếu không khai báo thì dùng
+ * RENDER_EXTERNAL_URL do Render tự cấp cho service. Rỗng = job không chạy (máy local).
+ */
+function readKeepAliveUrl() {
+    const explicit = (process.env.KEEP_ALIVE_URL || '').trim();
+    if (explicit !== '') return explicit;
+    const render = (process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
+    return render === '' ? '' : `${render}/health`;
+}
+
 if (!process.env.JWT_SECRET && !isTest) {
     console.warn('CẢNH BÁO: chưa cấu hình JWT_SECRET trong .env, đang dùng secret ngẫu nhiên cho phiên chạy này');
 }
@@ -63,5 +74,13 @@ module.exports = {
     cron: {
         enabled: String(process.env.RECURRING_CRON_ENABLED || 'true').toLowerCase() !== 'false',
         expression: process.env.RECURRING_CRON || '5 0 * * *'
+    },
+
+    // Job tự ping giữ service không ngủ trên hosting gói Free (Render).
+    // Mặc định: 10 phút/lần trong khung 07:00-22:50 giờ Việt Nam. Tắt nhanh: KEEP_ALIVE_ENABLED=false.
+    keepAlive: {
+        enabled: String(process.env.KEEP_ALIVE_ENABLED || 'true').toLowerCase() !== 'false',
+        expression: process.env.KEEP_ALIVE_CRON || '*/10 7-22 * * *',
+        url: readKeepAliveUrl()
     }
 };

@@ -33,6 +33,7 @@ copy .env.example .env      # Windows (PowerShell): Copy-Item .env.example .env
 #   SMTP_USER / SMTP_PASS : Gmail + App Password để gửi OTP
 #   OTP_DEV_MODE : true = in mã OTP ra console server (không cần Gmail khi demo)
 #   RECURRING_CRON / RECURRING_CRON_ENABLED : lịch cron sinh giao dịch định kỳ (mặc định "5 0 * * *")
+#   KEEP_ALIVE_ENABLED / KEEP_ALIVE_CRON / KEEP_ALIVE_URL : job tự ping giữ service không ngủ (xem mục 11)
 
 # 5) Chạy server
 npm start
@@ -304,3 +305,19 @@ curl https://expense-app-backend-eak0.onrender.com/health
 **APK Android cũng tự build**: file `2_Source_Code/Frontend/ExpenseAppJava/.github/workflows/android.yml` build `assembleDebug` và lưu APK thành artifact `app-debug` (giữ 30 ngày) mỗi lần push. File này chỉ hoạt động khi thư mục `ExpenseAppJava` được đẩy lên một repo GitHub riêng.
 
 **Lưu ý về gói Free của Render**: service ngủ sau ~15 phút không có request, nên lần gọi đầu tiên có thể chậm; bước chờ `/health` trong workflow đã thử lại tối đa 10 phút để không báo lỗi oan.
+
+**Giữ service không ngủ (job keep-alive)**
+
+Code nằm gọn trong một file `jobs/keepAliveJob.js`, `server.js` chỉ gọi thêm `startKeepAlive()`:
+
+| Việc | Cách làm |
+| --- | --- |
+| Xem job có chạy không | Log lúc khởi động: `Keep-alive đã bật: gọi <url> theo lịch ...` hoặc `Keep-alive đang tắt (...)` |
+| Tắt nhanh | Render → service → **Environment** → `KEEP_ALIVE_ENABLED=false` → Save (service khởi động lại, không ping nữa) |
+| Tắt ngay khi đang chạy, không deploy lại | Gọi `require('./jobs/keepAliveJob').stopKeepAlive()` (hoặc `keepAliveStatus()` để xem trạng thái) |
+| Đổi lịch ping | `KEEP_ALIVE_CRON=*/10 7-22 * * *` (mặc định: 10 phút/lần, 07:00-22:50 giờ Việt Nam) |
+| Đổi địa chỉ ping | `KEEP_ALIVE_URL=https://ten-service.onrender.com/health`; không khai báo thì lấy `RENDER_EXTERNAL_URL` do Render tự cấp |
+
+App tự gọi `/health` của chính mình nên không cần cron-job.org hay VPS nào khác. Khi service đang ngủ thì tiến trình đã tắt nên không còn timer chạy — lúc đó cần đánh thức bằng một request từ ngoài (app có thử lại, hoặc mở `/health` trên trình duyệt).
+
+Khung 07:00-22:50 giữ service thức ~16 giờ/ngày ≈ **490 giờ/tháng**, nằm trong 750 giờ miễn phí của Render; bật 24/7 sẽ tốn ~730 giờ và gần như không còn dự phòng cho service Free nào khác trong cùng workspace.
