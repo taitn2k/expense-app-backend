@@ -272,3 +272,35 @@ gradlew.bat :app:assembleDebug          # rồi cài APK lên điện thoại
 | Máy tính vào được nhưng điện thoại báo lỗi mạng | Chưa mở cổng 3000: `sudo ufw allow 3000/tcp` và mở cả ở firewall của nhà cung cấp VPS |
 | Sau vài phút mọi người dùng đều bị 429 | Rate-limit lấy sai IP client: giữ `TRUST_PROXY=1` (đã mặc định khi `NODE_ENV=production`) |
 | Quên mã OTP | `docker compose logs api` khi đang để `OTP_DEV_MODE=true` |
+
+## 11. CI/CD tự động bằng GitHub Actions
+
+Repo đã có sẵn 2 workflow, không cần cài gì thêm trên máy:
+
+| File | Chạy khi nào | Việc làm |
+| --- | --- | --- |
+| `.github/workflows/ci.yml` | mỗi push lên `main` và mỗi pull request | `npm ci` + `npm test` (bộ test tự cấu hình, không cần DB) |
+| `.github/workflows/deploy.yml` | push lên `main` hoặc bấm Run workflow | chạy test trước, rồi gọi Render Deploy Hook và chờ `/health` trả 200 |
+
+Nghĩa là: **push code lên `main` là backend tự cập nhật**, nhưng chỉ khi bộ test xanh.
+
+**Bật bước deploy (làm một lần)**
+
+1. Render → service backend → **Settings → Deploy Hook** → Copy URL.
+2. GitHub → repo → **Settings → Secrets and variables → Actions** → **New repository secret**: tên `RENDER_DEPLOY_HOOK`, giá trị là URL vừa copy.
+3. Render → **Settings → Auto-Deploy = No**, để việc deploy chỉ do workflow quyết định (tránh deploy 2 lần cho cùng một commit).
+
+Chưa tạo secret thì workflow vẫn xanh: nó chỉ bỏ qua bước deploy (có dòng cảnh báo) và vẫn kiểm tra `/health` của bản đang chạy. Muốn chạy lại: tab **Actions** → chọn workflow → **Re-run jobs**.
+
+**Kiểm tra kết quả**
+
+```bash
+curl https://expense-app-backend-eak0.onrender.com/health
+```
+
+- Tab **Actions** hiện dấu xanh = test qua, deploy xong, `/health` = 200.
+- Muốn đổi URL service thì khai báo biến `API_BASE_URL` (Settings → Secrets and variables → Actions → Variables) thay vì sửa code.
+
+**APK Android cũng tự build**: file `2_Source_Code/Frontend/ExpenseAppJava/.github/workflows/android.yml` build `assembleDebug` và lưu APK thành artifact `app-debug` (giữ 30 ngày) mỗi lần push. File này chỉ hoạt động khi thư mục `ExpenseAppJava` được đẩy lên một repo GitHub riêng.
+
+**Lưu ý về gói Free của Render**: service ngủ sau ~15 phút không có request, nên lần gọi đầu tiên có thể chậm; bước chờ `/health` trong workflow đã thử lại tối đa 10 phút để không báo lỗi oan.

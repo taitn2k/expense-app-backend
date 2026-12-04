@@ -1,0 +1,30 @@
+# Kiểm thử tự động: mỗi lần push/PR đều chạy bộ test Jest.
+# Bộ test tự cấu hình trong tests/setup.js nên KHÔNG cần database hay secret nào.
+# File này còn được deploy.yml gọi lại qua workflow_call để chỉ deploy khi test xanh.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+jobs:
+  test:
+    name: npm ci + npm test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Lấy mã nguồn
+        uses: actions/checkout@v4
+
+      - name: Cài Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Cài thư viện đúng theo package-lock.json
+        run: npm ci
+
+      - name: Chạy bộ test
+        run: npm test

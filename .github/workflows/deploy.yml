@@ -1,0 +1,68 @@
+# CI/CD: push lên main -> chạy test -> gọi Render Deploy Hook -> chờ /health xanh.
+#
+# Chuẩn bị một lần:
+#   1. Render -> service backend -> Settings -> Deploy Hook -> Copy URL.
+#   2. GitHub -> repo -> Settings -> Secrets and variables -> Actions
+#      -> New repository secret: RENDER_DEPLOY_HOOK = <URL vừa copy>.
+#   3. Render -> Settings -> Auto-Deploy = No (để việc deploy chỉ do workflow này quyết định,
+#      tránh deploy hai lần cho cùng một commit).
+# Nếu chưa tạo secret, workflow vẫn chạy test và kiểm tra /health, chỉ bỏ qua bước deploy.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Không cho hai lần deploy chạy chồng nhau
+concurrency:
+  group: deploy-render
+  cancel-in-progress: false
+
+jobs:
+  # Chỉ deploy khi bộ test xanh
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy Render
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      # Đổi URL này nếu đổi tên service trên Render (hoặc khai báo biến API_BASE_URL)
+      API_BASE_URL: ${{ vars.API_BASE_URL || 'https://expense-app-backend-eak0.onrender.com' }}
+    steps:
+      - name: Kiểm tra secret RENDER_DEPLOY_HOOK
+        id: check
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -n "$HOOK" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Chưa có secret RENDER_DEPLOY_HOOK nên bỏ qua bước deploy. Render -> service -> Settings -> Deploy Hook, rồi GitHub -> Settings -> Secrets and variables -> Actions -> New repository secret."
+          fi
+
+      - name: Gọi Render Deploy Hook
+        if: steps.check.outputs.ready == 'true'
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: curl -fsS -X POST "$HOOK"
+
+      # Render cần vài chục giây để build lại; gói Free còn ngủ sau ~15 phút nên lần gọi đầu
+      # có thể chậm. Thử lại tối đa 10 phút.
+      - name: Chờ service khỏe lại và kiểm tra /health
+        run: |
+          for attempt in $(seq 1 60); do
+            code=$(curl -s -o health.json -w '%{http_code}' "$API_BASE_URL/health" || true)
+            if [ "$code" = "200" ]; then
+              cat health.json
+              echo "Service trả /health = 200 sau ${attempt} lần thử"
+              exit 0
+            fi
+            echo "Lần thử ${attempt}: /health = ${code}, chờ 10 giây..."
+            sleep 10
+          done
+          echo "::error::$API_BASE_URL/health không trả 200 sau 10 phút"
+          exit 1
