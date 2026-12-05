@@ -5,7 +5,7 @@ const walletService = require('./walletService');
 const { badRequest, notFound } = require('../utils/errors');
 const { parseId, parseOptionalId } = require('../utils/ids');
 const { todayInVietnam } = require('../utils/dates');
-const { parsePagination, parseSort, parseAmountRange, money } = require('../utils/query');
+const { parsePagination, parseSort, parseAmountRange, money, likeContains } = require('../utils/query');
 
 const TYPES = ['INCOME', 'EXPENSE'];
 
@@ -57,7 +57,7 @@ function buildFilters(userId, query = {}) {
         conditions.push(`t.amount <= $${params.length}`);
     }
     if (query.q) {
-        params.push(`%${String(query.q).trim()}%`);
+        params.push(likeContains(String(query.q).trim()));
         conditions.push(`(t.note ILIKE $${params.length} OR c.name ILIKE $${params.length})`);
     }
     if (query.client_ref) {
