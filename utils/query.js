@@ -18,32 +18,10 @@ const TRANSACTION_SORTS = {
     category: 'c.name'
 };
 
-/**
- * Tra cột sắp xếp theo đúng khoá có trong bảng, không dùng obj[key] trực tiếp: khoá như
- * "constructor" hay "__proto__" sẽ trả về thuộc tính của Object.prototype và làm câu SQL hỏng.
- * Mọi giá trị lạ đều rơi về cột mặc định.
- */
-function sortColumn(key) {
-    const name = String(key || 'date').toLowerCase();
-    return Object.prototype.hasOwnProperty.call(TRANSACTION_SORTS, name)
-        ? TRANSACTION_SORTS[name]
-        : TRANSACTION_SORTS.date;
-}
-
 function parseSort(query = {}) {
-    const column = sortColumn(query.sort);
+    const column = TRANSACTION_SORTS[String(query.sort || 'date').toLowerCase()] || TRANSACTION_SORTS.date;
     const order = String(query.order || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
     return { column, order };
-}
-
-/**
- * Bọc từ khoá tìm kiếm thành mẫu LIKE và vô hiệu hoá ký tự đại diện người dùng gửi vào (% _ \).
- * Nếu để nguyên, q="%" khớp mọi bản ghi và ép Postgres quét cả bảng - một cách làm nghẽn rẻ tiền.
- * Postgres mặc định lấy dấu \ làm ký tự thoát của LIKE nên không cần thêm mệnh đề ESCAPE.
- */
-function likeContains(value) {
-    const text = value === undefined || value === null ? '' : String(value);
-    return `%${text.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
 }
 
 /** Đọc khoảng số tiền min_amount / max_amount. */
@@ -66,4 +44,4 @@ function money(value) {
     return Number(Number(value || 0).toFixed(2));
 }
 
-module.exports = { parsePagination, parseSort, parseAmountRange, TRANSACTION_SORTS, toNumber, money, likeContains };
+module.exports = { parsePagination, parseSort, parseAmountRange, TRANSACTION_SORTS, toNumber, money };

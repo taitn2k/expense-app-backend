@@ -5,7 +5,7 @@ const payoffMath = require('./payoffMath');
 const { badRequest, notFound, conflict } = require('../utils/errors');
 const { parseId, parseOptionalId } = require('../utils/ids');
 const { todayInVietnam, parseDateOnly } = require('../utils/dates');
-const { parsePagination, likeContains } = require('../utils/query');
+const { parsePagination } = require('../utils/query');
 
 const DIRECTIONS = ['LENT', 'BORROWED'];
 const INTEREST_TYPES = ['SIMPLE', 'COMPOUND'];
@@ -90,7 +90,7 @@ async function list(userId, query = {}) {
         where += ` AND d.status = $${params.length}`;
     }
     if (query.q) {
-        params.push(likeContains(String(query.q).trim()));
+        params.push(`%${String(query.q).trim()}%`);
         where += ` AND d.counterparty ILIKE $${params.length}`;
     }
 
