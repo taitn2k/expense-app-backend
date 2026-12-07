@@ -109,6 +109,22 @@ ALTER TABLE transactions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT C
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS transfer_id INT;
 
+-- Lưu lần chia hóa đơn để bảo vệ tính lặp khi mạng gửi lại yêu cầu.
+CREATE TABLE IF NOT EXISTS bill_splits (
+    bill_split_id BIGSERIAL PRIMARY KEY,
+    user_id INT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    wallet_id INT REFERENCES wallets(wallet_id) ON DELETE SET NULL,
+    transaction_id INT REFERENCES transactions(transaction_id) ON DELETE SET NULL,
+    bill_name VARCHAR(120) NOT NULL,
+    total_amount NUMERIC(15, 2) NOT NULL CHECK (total_amount > 0),
+    my_share NUMERIC(15, 2) NOT NULL CHECK (my_share >= 0 AND my_share <= total_amount),
+    mode VARCHAR(8) NOT NULL CHECK (mode IN ('EQUAL', 'ITEMS')),
+    details JSONB NOT NULL DEFAULT '{}'::jsonb,
+    client_ref VARCHAR(64) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (user_id, client_ref)
+);
+
 -- Nhật ký thao tác trên ví và yêu cầu duyệt khoản chi lớn trong ví chia sẻ.
 CREATE TABLE IF NOT EXISTS wallet_activity (
     activity_id BIGSERIAL PRIMARY KEY,
@@ -260,10 +276,13 @@ CREATE TABLE IF NOT EXISTS debts (
     due_date DATE,
     status VARCHAR(10) NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'CLOSED')),
     note VARCHAR(255),
+    bill_split_id BIGINT REFERENCES bill_splits(bill_split_id) ON DELETE SET NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+ALTER TABLE debts ADD COLUMN IF NOT EXISTS bill_split_id BIGINT REFERENCES bill_splits(bill_split_id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS idx_debts_user_id ON debts (user_id);
+CREATE INDEX IF NOT EXISTS idx_debts_bill_split_id ON debts (bill_split_id) WHERE bill_split_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS debt_payments (
     payment_id SERIAL PRIMARY KEY,

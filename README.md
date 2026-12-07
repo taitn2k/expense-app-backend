@@ -98,6 +98,7 @@ Nếu dùng PostgreSQL cloud (Aiven...) thì lấy `host`, `port`, `user`, `pass
 | POST | `/api/recurring/run` | **có** | Sinh ngay các giao dịch tới hạn (cron cũng gọi hàm này mỗi ngày) |
 | GET | `/api/recurring/:id/runs` | **có** | Lịch sử các lần sinh giao dịch |
 | GET/POST/PUT/DELETE | `/api/debts[/:id]` | **có** | Nợ - cho vay có lãi suất, kỳ hạn |
+| POST | `/api/debts/split-bill` | **có** | Chia đều/theo món, ghi phần cá nhân thành chi và phần bạn bè thành khoản cho vay |
 | GET | `/api/debts/:id/schedule` | **có** | Lịch trả nợ từng kỳ (lãi/gốc/dư nợ) |
 | POST | `/api/debts/:id/payments` | **có** | Ghi nhận trả nợ, tách lãi trước rồi tới gốc |
 | GET/POST/PUT/DELETE | `/api/goals[/:id]` | **có** | Mục tiêu tiết kiệm gắn ví |

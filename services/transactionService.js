@@ -237,7 +237,7 @@ async function create(userId, data, options = {}) {
 
         // Cảnh báo ngân sách (>= ngưỡng hoặc vượt) cho danh mục vừa chi
         let warnings = [];
-        if (type === 'EXPENSE') {
+        if (type === 'EXPENSE' && !options.skipWarnings) {
             const budgetService = require('./budgetService');
             warnings = await budgetService.warningsForTransaction(userId, { categoryId, walletId, date });
         }
@@ -271,6 +271,8 @@ async function update(userId, transactionId, data, options = {}) {
         );
         if (oldRes.rows.length === 0) throw notFound('Không tìm thấy giao dịch');
         const oldTx = oldRes.rows[0];
+        const splitExpense = await client.query('SELECT 1 FROM bill_splits WHERE transaction_id = $1 LIMIT 1', [id]);
+        if (splitExpense.rows.length > 0) throw badRequest('Giao dịch chia hóa đơn không thể sửa riêng để giữ khớp số dư khoản cho vay');
 
         const newCategoryId = data.category_id !== undefined ? parseId(data.category_id) : oldTx.category_id;
         const newType = data.type !== undefined ? String(data.type).toUpperCase() : oldTx.type;
@@ -361,6 +363,8 @@ async function remove(userId, transactionId, options = {}) {
         if (rows.length === 0) throw notFound('Không tìm thấy giao dịch');
 
         const tx = rows[0];
+        const splitExpense = await client.query('SELECT 1 FROM bill_splits WHERE transaction_id = $1 LIMIT 1', [id]);
+        if (splitExpense.rows.length > 0) throw badRequest('Giao dịch chia hóa đơn không thể xóa riêng để giữ khớp số dư khoản cho vay');
         const revertDelta = tx.type === 'INCOME' ? -Number(tx.amount) : Number(tx.amount);
         if (tx.wallet_id) await walletService.applyWalletDelta(client, tx.wallet_id, revertDelta);
 

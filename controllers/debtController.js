@@ -1,4 +1,5 @@
 const debtService = require('../services/debtService');
+const billSplitService = require('../services/billSplitService');
 
 /** GET /api/debts */
 async function index(req, res) {
@@ -8,6 +9,11 @@ async function index(req, res) {
 /** POST /api/debts */
 async function store(req, res) {
     res.status(201).json(await debtService.create(req.user.user_id, req.body));
+}
+
+/** POST /api/debts/split-bill: ghi chi phí cá nhân và khoản cho vay cho bạn bè cùng lúc. */
+async function splitBill(req, res) {
+    res.status(201).json(await billSplitService.create(req.user.user_id, req.body));
 }
 
 /** GET /api/debts/:id */
@@ -40,4 +46,4 @@ async function payoffPlan(req, res) {
     res.json(await debtService.payoffPlan(req.user.user_id, req.query));
 }
 
-module.exports = { index, store, show, update, destroy, schedule, pay, payoffPlan };
+module.exports = { index, store, splitBill, show, update, destroy, schedule, pay, payoffPlan };

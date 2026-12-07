@@ -17,6 +17,19 @@ router.get('/payoff-plan', validate({
     }
 }), asyncHandler(controller.payoffPlan));
 
+router.post('/split-bill', validate({
+    body: {
+        bill_name: [R.required('Tên hóa đơn'), R.maxLength('Tên hóa đơn', 120)],
+        total_amount: [R.required('Tổng hóa đơn'), R.number('Tổng hóa đơn'), R.positive('Tổng hóa đơn')],
+        mode: [R.required('Cách chia'), R.oneOf('Cách chia', ['EQUAL', 'ITEMS'])],
+        participants: [R.required('Danh sách bạn bè')],
+        category_id: [R.required('Danh mục chi tiêu'), R.int('Danh mục chi tiêu'), R.min('Danh mục chi tiêu', 1)],
+        wallet_id: [R.int('Ví'), R.min('Ví', 1)],
+        transaction_date: [R.date('Ngày hóa đơn')],
+        client_ref: [R.required('client_ref'), R.maxLength('client_ref', 64)]
+    }
+}), asyncHandler(controller.splitBill));
+
 router.post('/', validate({
     body: {
         counterparty: [R.required('Người vay/cho vay'), R.maxLength('Người vay/cho vay', 120)],

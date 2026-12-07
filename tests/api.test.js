@@ -205,6 +205,18 @@ describe('Kiểm tra dữ liệu vào', () => {
         expect(res.body.message).toBe('Ngưỡng duyệt không được âm');
     });
 
+    test('chia hóa đơn yêu cầu tổng tiền hợp lệ trước khi truy cập dữ liệu', async () => {
+        const res = await request(app)
+            .post('/api/debts/split-bill')
+            .set('Authorization', bearer())
+            .send({
+                bill_name: 'Ăn trưa', total_amount: -10, mode: 'EQUAL', participants: ['An'],
+                category_id: 1, client_ref: 'split-test'
+            });
+        expect(res.status).toBe(400);
+        expect(res.body.message).toBe('Tổng hóa đơn phải lớn hơn 0');
+    });
+
     test('cập nhật tỷ giá thiếu tham số bị chặn', async () => {
         const res = await request(app)
             .put('/api/currencies/USD')
