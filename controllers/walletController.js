@@ -1,4 +1,5 @@
 const walletService = require('../services/walletService');
+const walletActivityService = require('../services/walletActivityService');
 
 /** GET /api/wallets */
 async function index(req, res) {
@@ -62,4 +63,20 @@ async function reconcile(req, res) {
     res.json(await walletService.reconcile(req.user.user_id, req.params.id, req.body));
 }
 
-module.exports = { index, store, show, update, destroy, transfer, transfers, ledger, members, addMember, removeMember, reconcile };
+async function activity(req, res) {
+    res.json(await walletActivityService.list(req.user.user_id, req.params.id));
+}
+
+async function setApprovalThreshold(req, res) {
+    res.json(await walletActivityService.setApprovalThreshold(req.user.user_id, req.params.id, req.body.amount));
+}
+
+async function approvals(req, res) {
+    res.json(await walletActivityService.listPendingApprovals(req.user.user_id, req.params.id));
+}
+
+async function reviewApproval(req, res) {
+    res.json(await walletActivityService.review(req.user.user_id, req.params.approvalId, req.body.decision));
+}
+
+module.exports = { index, store, show, update, destroy, transfer, transfers, ledger, members, addMember, removeMember, reconcile, activity, setApprovalThreshold, approvals, reviewApproval };

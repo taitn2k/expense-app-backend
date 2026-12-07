@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS wallets (
     currency VARCHAR(3) NOT NULL DEFAULT 'VND',
     balance NUMERIC(15, 2) NOT NULL DEFAULT 0,
     is_shared BOOLEAN NOT NULL DEFAULT FALSE,
+    approval_threshold NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (approval_threshold >= 0),
     is_archived BOOLEAN NOT NULL DEFAULT FALSE,
     note VARCHAR(255),
     -- client_ref: khoá chống trùng khi app Android đồng bộ lại lúc có mạng (offline-first)
@@ -85,6 +86,7 @@ CREATE TABLE IF NOT EXISTS wallets (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+ALTER TABLE wallets ADD COLUMN IF NOT EXISTS approval_threshold NUMERIC(15, 2) NOT NULL DEFAULT 0;
 ALTER TABLE wallets ADD COLUMN IF NOT EXISTS client_ref VARCHAR(64);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_wallets_client_ref ON wallets (user_id, client_ref) WHERE client_ref IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_wallets_user_id ON wallets (user_id);
@@ -106,6 +108,49 @@ ALTER TABLE transactions ADD COLUMN IF NOT EXISTS client_ref VARCHAR(64);
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS transfer_id INT;
+
+-- Nhật ký thao tác trên ví và yêu cầu duyệt khoản chi lớn trong ví chia sẻ.
+CREATE TABLE IF NOT EXISTS wallet_activity (
+    activity_id BIGSERIAL PRIMARY KEY,
+    wallet_id INT NOT NULL REFERENCES wallets(wallet_id) ON DELETE CASCADE,
+    actor_user_id INT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    transaction_id INT REFERENCES transactions(transaction_id) ON DELETE SET NULL,
+    action VARCHAR(32) NOT NULL,
+    details JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_activity_wallet_created
+    ON wallet_activity (wallet_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS expense_approval_requests (
+    approval_id BIGSERIAL PRIMARY KEY,
+    wallet_id INT NOT NULL REFERENCES wallets(wallet_id) ON DELETE CASCADE,
+    requested_by INT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    category_id INT NOT NULL REFERENCES categories(category_id) ON DELETE RESTRICT,
+    amount NUMERIC(15, 2) NOT NULL CHECK (amount > 0),
+    note VARCHAR(255) NOT NULL DEFAULT '',
+    transaction_date DATE NOT NULL,
+    currency VARCHAR(3) NOT NULL DEFAULT 'VND',
+    client_ref VARCHAR(64),
+    status VARCHAR(12) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+    reviewed_by INT REFERENCES users(user_id) ON DELETE SET NULL,
+    reviewed_at TIMESTAMP,
+    transaction_id INT REFERENCES transactions(transaction_id) ON DELETE SET NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_expense_approval_client_ref
+    ON expense_approval_requests (requested_by, client_ref) WHERE client_ref IS NOT NULL;
+
+-- Ghi nhận người tạo các giao dịch đã có trước khi bật nhật ký.
+INSERT INTO wallet_activity (wallet_id, actor_user_id, transaction_id, action, details, created_at)
+SELECT t.wallet_id, t.user_id, t.transaction_id, 'TRANSACTION_CREATED',
+       jsonb_build_object('amount', t.amount, 'type', t.type, 'note', t.note), t.created_at
+FROM transactions t
+WHERE t.wallet_id IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM wallet_activity a
+      WHERE a.transaction_id = t.transaction_id AND a.action = 'TRANSACTION_CREATED'
+  );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_transactions_client_ref ON transactions (user_id, client_ref) WHERE client_ref IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_transactions_wallet_id ON transactions (wallet_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_deleted_at ON transactions (deleted_at);

@@ -4,7 +4,7 @@
   "description": "Backend Node.js/Express cho ứng dụng sổ thu chi NT118 (PostgreSQL)",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
+    "start": "node scripts/start.js",
     "dev": "node --watch server.js",
     "migrate": "node scripts/migrate.js",
     "test": "jest --runInBand",

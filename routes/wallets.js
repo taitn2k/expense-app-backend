@@ -8,6 +8,11 @@ const WALLET_TYPES = ['CASH', 'BANK', 'EWALLET', 'CREDIT', 'SAVINGS', 'OTHER'];
 
 router.use(authMiddleware);
 
+router.post('/approvals/:approvalId/review', validate({
+    params: { approvalId: [R.int('Mã yêu cầu'), R.min('Mã yêu cầu', 1)] },
+    body: { decision: [R.required('Quyết định'), R.oneOf('Quyết định', ['APPROVE', 'REJECT'])] }
+}), asyncHandler(controller.reviewApproval));
+
 router.get('/', asyncHandler(controller.index));
 router.post('/', validate({
     body: {
@@ -53,6 +58,11 @@ router.put('/:id', validate({
 }), asyncHandler(controller.update));
 router.delete('/:id', asyncHandler(controller.destroy));
 router.get('/:id/ledger', asyncHandler(controller.ledger));
+router.get('/:id/activity', asyncHandler(controller.activity));
+router.get('/:id/approvals', asyncHandler(controller.approvals));
+router.put('/:id/approval-threshold', validate({
+    body: { amount: [R.required('Ngưỡng duyệt'), R.number('Ngưỡng duyệt'), R.notNegative('Ngưỡng duyệt')] }
+}), asyncHandler(controller.setApprovalThreshold));
 
 /** @openapi /api/wallets/:id/members: ví chia sẻ gia đình */
 router.get('/:id/members', asyncHandler(controller.members));

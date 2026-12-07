@@ -16,6 +16,12 @@ router.get('/', validate({
         page: [R.int('page'), R.min('page', 1)],
         limit: [R.int('limit'), R.min('limit', 1), R.max('limit', 200)],
         type: [R.oneOf('type', ['INCOME', 'EXPENSE'])],
+        from: [R.date('from')],
+        to: [R.date('to')],
+        category_id: [R.int('category_id'), R.min('category_id', 1)],
+        wallet_id: [R.int('wallet_id'), R.min('wallet_id', 1)],
+        min_amount: [R.number('min_amount'), R.notNegative('min_amount')],
+        max_amount: [R.number('max_amount'), R.notNegative('max_amount')],
         sort: [R.oneOf('sort', ['date', 'amount', 'created', 'category'])],
         order: [R.oneOf('order', ['asc', 'desc'])]
     }

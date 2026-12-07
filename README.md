@@ -39,6 +39,8 @@ copy .env.example .env      # Windows (PowerShell): Copy-Item .env.example .env
 npm start
 ```
 
+`npm start` chạy migration idempotent trước khi mở API; có thể giữ bước `npm run migrate` để kiểm tra schema thủ công.
+
 Sau khi chạy:
 
 - API: `http://localhost:3000/api`
@@ -86,6 +88,10 @@ Nếu dùng PostgreSQL cloud (Aiven...) thì lấy `host`, `port`, `user`, `pass
 | POST | `/api/wallets/transfer` | **có** | Chuyển khoản nội bộ, ghi sổ kép (2 bút toán cân bằng) |
 | GET | `/api/wallets/transfers`, `/api/wallets/:id/ledger` | **có** | Lịch sử chuyển khoản, sổ cái bút toán kép |
 | GET/POST/DELETE | `/api/wallets/:id/members[/:memberId]` | **có** | Ví chia sẻ gia đình theo email |
+| GET | `/api/wallets/:id/activity` | **có** | Nhật ký người thêm/sửa/xóa giao dịch và quyết định duyệt |
+| PUT | `/api/wallets/:id/approval-threshold` | **có, chủ ví** | Đặt ngưỡng yêu cầu duyệt chi; 0 để tắt |
+| GET | `/api/wallets/:id/approvals` | **có, chủ ví** | Danh sách khoản chi đang chờ duyệt |
+| POST | `/api/wallets/approvals/:approvalId/review` | **có, chủ ví** | Duyệt hoặc từ chối khoản chi; số dư chỉ đổi khi duyệt |
 | GET | `/api/budgets`, `/api/budgets/alerts` | **có** | Ngân sách theo danh mục + theo kỳ, cảnh báo >= ngưỡng / vượt, rollover |
 | POST/PUT/DELETE | `/api/budgets[/:id]` | **có** | Tạo/sửa/xoá ngân sách |
 | GET/POST/PUT/DELETE | `/api/recurring[/:id]` | **có** | Giao dịch định kỳ (DAILY/WEEKLY/MONTHLY/YEARLY + chu kỳ lặp) |

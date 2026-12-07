@@ -16,6 +16,13 @@ async function store(req, res) {
     const result = await transactionService.create(req.user.user_id, {
         category_id, amount, type, note, transaction_date, wallet_id, currency, client_ref
     });
+    if (result.pending_approval) {
+        return res.status(202).json({
+            pending_approval: true,
+            approval: result.approval_request,
+            message: 'Khoản chi đang chờ chủ ví phê duyệt'
+        });
+    }
     res.status(201).json({
         transaction: result.transaction,
         balance: result.balance,

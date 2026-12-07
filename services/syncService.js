@@ -93,8 +93,9 @@ async function push(userId, body = {}) {
                 results.push({
                     op,
                     client_ref: operation.client_ref || payload.client_ref || null,
-                    status: result.duplicated ? 'SKIPPED' : 'APPLIED',
-                    transaction_id: result.transaction.transaction_id
+                    status: result.pending_approval ? 'PENDING_APPROVAL' : (result.duplicated ? 'SKIPPED' : 'APPLIED'),
+                    transaction_id: result.transaction ? result.transaction.transaction_id : null,
+                    approval_id: result.approval_request ? result.approval_request.approval_id : null
                 });
             } else if (op === 'DELETE_TRANSACTION') {
                 const result = await transactionService.remove(userId, payload.transaction_id);
@@ -128,6 +129,7 @@ async function push(userId, body = {}) {
         device_id: body.device_id || null,
         applied: results.filter((item) => item.status === 'APPLIED').length,
         skipped: results.filter((item) => item.status === 'SKIPPED').length,
+        pending_approvals: results.filter((item) => item.status === 'PENDING_APPROVAL').length,
         failed: results.filter((item) => item.status === 'FAILED').length,
         results,
         server_state: {

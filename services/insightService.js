@@ -81,6 +81,35 @@ async function categoryTrends(userId, categoryIds, from, to) {
     });
 }
 
+/** Danh mục làm chi tiêu tăng nhiều nhất so với kỳ trước. */
+async function categoryChanges(userId, currentStart, currentEnd, previousStart, previousEnd) {
+    const { rows } = await pool.query(
+        `SELECT t.category_id, c.name,
+                COALESCE(SUM(t.amount) FILTER (WHERE t.transaction_date BETWEEN $2 AND $3), 0) AS current_amount,
+                COALESCE(SUM(t.amount) FILTER (WHERE t.transaction_date BETWEEN $4 AND $5), 0) AS previous_amount
+         FROM transactions t JOIN categories c ON c.category_id = t.category_id
+         WHERE ${TRANSACTION_SCOPE} AND t.deleted_at IS NULL AND t.type = 'EXPENSE'
+           AND t.transaction_date BETWEEN $4 AND $3
+         GROUP BY t.category_id, c.name
+         HAVING COALESCE(SUM(t.amount) FILTER (WHERE t.transaction_date BETWEEN $2 AND $3), 0)
+              > COALESCE(SUM(t.amount) FILTER (WHERE t.transaction_date BETWEEN $4 AND $5), 0)
+         ORDER BY (COALESCE(SUM(t.amount) FILTER (WHERE t.transaction_date BETWEEN $2 AND $3), 0)
+                 - COALESCE(SUM(t.amount) FILTER (WHERE t.transaction_date BETWEEN $4 AND $5), 0)) DESC
+         LIMIT 5`,
+        [userId, currentStart, currentEnd, previousStart, previousEnd]
+    );
+    return rows.map((row) => ({
+        category_id: Number(row.category_id),
+        name: row.name,
+        current_amount: Number(row.current_amount),
+        previous_amount: Number(row.previous_amount),
+        increase_amount: Number(row.current_amount) - Number(row.previous_amount),
+        increase_percent: Number(row.previous_amount) > 0
+            ? Number((((Number(row.current_amount) - Number(row.previous_amount)) / Number(row.previous_amount)) * 100).toFixed(2))
+            : null
+    }));
+}
+
 /**
  * Gợi ý tài chính cho một tháng: tỉ lệ tiết kiệm, chi tiêu so với tháng trước,
  * danh mục chi nhiều / đang tăng, cảnh báo ngân sách và dự báo cuối tháng.
@@ -90,11 +119,12 @@ async function insights(userId, query = {}) {
     const previous = previousPeriodRange('MONTHLY', range.start);
     const trendStart = addMonths(range.start, -(TREND_MONTHS - 1));
 
-    const [totals, previousTotals, categories, budgetList] = await Promise.all([
+    const [totals, previousTotals, categories, budgetList, categoryChangesList] = await Promise.all([
         totalsIn(userId, range.start, range.end),
         totalsIn(userId, previous.start, previous.end),
         expenseByCategory(userId, range.start, range.end, TOP_CATEGORIES),
-        budgetService.list(userId, { on_date: range.end })
+        budgetService.list(userId, { on_date: range.end }),
+        categoryChanges(userId, range.start, range.end, previous.start, previous.end)
     ]);
 
     const trends = await categoryTrends(
@@ -120,6 +150,7 @@ async function insights(userId, query = {}) {
         previous: previousTotals,
         categories,
         category_trends: trends,
+        category_changes: categoryChangesList,
         budgets: budgetList.budgets.map((budget) => ({
             category_id: budget.category_id,
             category_name: budget.category_name,
@@ -139,8 +170,9 @@ async function insights(userId, query = {}) {
         forecast,
         top_categories: categories,
         category_trends: trends,
+        category_changes: categoryChangesList,
         budget_totals: budgetList.totals
     };
 }
 
-module.exports = { insights, totalsIn, expenseByCategory, categoryTrends, TREND_MONTHS };
+module.exports = { insights, totalsIn, expenseByCategory, categoryTrends, categoryChanges, TREND_MONTHS };

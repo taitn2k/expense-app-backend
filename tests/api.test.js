@@ -57,7 +57,8 @@ describe('Xác thực', () => {
             '/api/wallets', '/api/wallets/transfers', '/api/budgets', '/api/budgets/alerts',
             '/api/recurring', '/api/debts', '/api/goals', '/api/reports/dashboard',
             '/api/reports/forecast', '/api/exports/transactions.csv', '/api/backup/export',
-            '/api/sync/pull', '/api/currencies', '/api/auth/me'
+            '/api/sync/pull', '/api/currencies', '/api/auth/me',
+            '/api/wallets/1/activity', '/api/wallets/1/approvals'
         ];
         for (const path of paths) {
             const res = await request(app).get(path);
@@ -180,6 +181,28 @@ describe('Kiểm tra dữ liệu vào', () => {
             .set('Authorization', bearer());
         expect(wrongPage.status).toBe(400);
         expect(wrongPage.body.message).toBe('Tham số: page phải từ 1 trở lên');
+    });
+
+    test('bộ lọc giao dịch chặn ngày sai và khoảng tiền âm', async () => {
+        const wrongDate = await request(app)
+            .get('/api/transactions?from=khong-phai-ngay')
+            .set('Authorization', bearer());
+        expect(wrongDate.status).toBe(400);
+
+        const negativeAmount = await request(app)
+            .get('/api/transactions?min_amount=-1')
+            .set('Authorization', bearer());
+        expect(negativeAmount.status).toBe(400);
+        expect(negativeAmount.body.message).toBe('Tham số: min_amount không được âm');
+    });
+
+    test('ngưỡng duyệt khoản chi không được âm', async () => {
+        const res = await request(app)
+            .put('/api/wallets/1/approval-threshold')
+            .set('Authorization', bearer())
+            .send({ amount: -10 });
+        expect(res.status).toBe(400);
+        expect(res.body.message).toBe('Ngưỡng duyệt không được âm');
     });
 
     test('cập nhật tỷ giá thiếu tham số bị chặn', async () => {

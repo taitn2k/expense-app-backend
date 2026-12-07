@@ -6,6 +6,7 @@ const { badRequest, notFound } = require('../utils/errors');
 const { parseId, parseOptionalId } = require('../utils/ids');
 const { todayInVietnam } = require('../utils/dates');
 const { parsePagination, parseSort, parseAmountRange, money } = require('../utils/query');
+const activityLog = require('./activityLog');
 
 const TYPES = ['INCOME', 'EXPENSE'];
 
@@ -58,7 +59,8 @@ function buildFilters(userId, query = {}) {
     }
     if (query.q) {
         params.push(`%${String(query.q).trim()}%`);
-        conditions.push(`(t.note ILIKE $${params.length} OR c.name ILIKE $${params.length})`);
+        conditions.push(`(t.note ILIKE $${params.length} OR c.name ILIKE $${params.length}
+            OR w.name ILIKE $${params.length} OR actor.full_name ILIKE $${params.length})`);
     }
     if (query.client_ref) {
         params.push(query.client_ref);
@@ -74,10 +76,12 @@ async function list(userId, query = {}) {
     const { params, where } = buildFilters(userId, query);
 
     const { rows } = await pool.query(
-        `SELECT t.*, c.name AS category_name, c.type AS category_type, w.name AS wallet_name
+        `SELECT t.*, c.name AS category_name, c.type AS category_type, w.name AS wallet_name,
+                actor.full_name AS created_by_name
          FROM transactions t
          JOIN categories c ON t.category_id = c.category_id
          LEFT JOIN wallets w ON w.wallet_id = t.wallet_id
+         LEFT JOIN users actor ON actor.user_id = t.user_id
          WHERE ${where}
          ORDER BY ${column} ${order}, t.transaction_id DESC
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
@@ -90,6 +94,8 @@ async function list(userId, query = {}) {
                 COALESCE(SUM(CASE WHEN t.type = 'EXPENSE' THEN t.amount ELSE 0 END), 0) AS expense
          FROM transactions t
          JOIN categories c ON t.category_id = c.category_id
+         LEFT JOIN wallets w ON w.wallet_id = t.wallet_id
+         LEFT JOIN users actor ON actor.user_id = t.user_id
          WHERE ${where}`,
         params
     );
@@ -173,11 +179,45 @@ async function create(userId, data, options = {}) {
                 if (ownsClient) await client.query('COMMIT');
                 return { transaction: mapTransaction(existing.rows[0]), duplicated: true, warnings: [] };
             }
+            if (!options.skipApproval) {
+                const pending = await client.query(
+                    `SELECT * FROM expense_approval_requests WHERE requested_by = $1 AND client_ref = $2`,
+                    [userId, clientRef]
+                );
+                if (pending.rows.length > 0) {
+                    if (ownsClient) await client.query('COMMIT');
+                    return {
+                        approval_request: pending.rows[0],
+                        pending_approval: pending.rows[0].status === 'PENDING',
+                        duplicated: true,
+                        warnings: []
+                    };
+                }
+            }
         }
 
         const date = data.transaction_date || todayInVietnam();
         const currency = String(data.currency || wallet.currency || config.defaultCurrency).toUpperCase();
         const delta = type === 'INCOME' ? amount : -amount;
+
+        const threshold = Number(wallet.approval_threshold || 0);
+        const needsApproval = !options.skipApproval && wallet.is_shared
+            && Number(wallet.user_id) !== Number(userId)
+            && type === 'EXPENSE' && threshold > 0 && amount >= threshold;
+        if (needsApproval) {
+            const { rows: requestRows } = await client.query(
+                `INSERT INTO expense_approval_requests
+                   (wallet_id, requested_by, category_id, amount, note, transaction_date, currency, client_ref)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+                [walletId, userId, categoryId, amount, String(data.note || ''), date, currency, clientRef]
+            );
+            await activityLog.record(client, {
+                walletId, actorUserId: userId, action: 'EXPENSE_REQUESTED',
+                details: { approval_id: requestRows[0].approval_id, amount, category_id: categoryId }
+            });
+            if (ownsClient) await client.query('COMMIT');
+            return { approval_request: requestRows[0], pending_approval: true, balance: undefined, warnings: [] };
+        }
 
         const { rows } = await client.query(
             `INSERT INTO transactions
@@ -188,6 +228,10 @@ async function create(userId, data, options = {}) {
 
         await walletService.applyWalletDelta(client, walletId, delta);
         const balance = await walletService.syncUserBalance(client, userId);
+        await activityLog.record(client, {
+            walletId, actorUserId: userId, transactionId: rows[0].transaction_id,
+            action: 'TRANSACTION_CREATED', details: { amount, type, note: String(data.note || '') }
+        });
 
         if (ownsClient) await client.query('COMMIT');
 
@@ -218,7 +262,11 @@ async function update(userId, transactionId, data, options = {}) {
         if (!id) throw badRequest('ID giao dịch không hợp lệ');
 
         const oldRes = await client.query(
-            'SELECT * FROM transactions WHERE transaction_id = $1 AND user_id = $2 AND deleted_at IS NULL',
+            `SELECT * FROM transactions
+             WHERE transaction_id = $1 AND deleted_at IS NULL
+               AND ((wallet_id IS NULL AND user_id = $2)
+                    OR wallet_id IN (SELECT wallet_id FROM wallet_members WHERE user_id = $2))
+             FOR UPDATE`,
             [id, userId]
         );
         if (oldRes.rows.length === 0) throw notFound('Không tìm thấy giao dịch');
@@ -236,6 +284,7 @@ async function update(userId, transactionId, data, options = {}) {
         if (!newCategoryId) throw badRequest('Thiếu danh mục giao dịch');
         await assertCategory(client, newCategoryId, newType);
         if (!newWalletId) newWalletId = await walletService.ensureDefaultWallet(userId, config.defaultCurrency, client);
+        await walletService.assertWalletAccess(userId, newWalletId);
 
         // Hoàn tác ảnh hưởng giao dịch cũ rồi áp dụng giao dịch mới
         const oldDelta = oldTx.type === 'INCOME' ? -Number(oldTx.amount) : Number(oldTx.amount);
@@ -248,10 +297,26 @@ async function update(userId, transactionId, data, options = {}) {
             `UPDATE transactions
              SET category_id = $1, amount = $2, type = $3, note = $4, transaction_date = $5,
                  wallet_id = $6, updated_at = NOW()
-             WHERE transaction_id = $7 AND user_id = $8 RETURNING *`,
-            [newCategoryId, newAmount, newType, newNote, newDate, newWalletId, id, userId]
+             WHERE transaction_id = $7 RETURNING *`,
+            [newCategoryId, newAmount, newType, newNote, newDate, newWalletId, id]
         );
         const balance = await walletService.syncUserBalance(client, userId);
+        const activityDetails = {
+            before: { amount: Number(oldTx.amount), type: oldTx.type, note: oldTx.note, category_id: oldTx.category_id },
+            after: { amount: newAmount, type: newType, note: newNote, category_id: newCategoryId }
+        };
+        if (oldTx.wallet_id) {
+            await activityLog.record(client, {
+                walletId: oldTx.wallet_id, actorUserId: userId, transactionId: id,
+                action: 'TRANSACTION_UPDATED', details: activityDetails
+            });
+        }
+        if (newWalletId && Number(newWalletId) !== Number(oldTx.wallet_id)) {
+            await activityLog.record(client, {
+                walletId: newWalletId, actorUserId: userId, transactionId: id,
+                action: 'TRANSACTION_UPDATED', details: activityDetails
+            });
+        }
 
         if (ownsClient) await client.query('COMMIT');
 
@@ -286,7 +351,11 @@ async function remove(userId, transactionId, options = {}) {
         if (!id) throw badRequest('ID giao dịch không hợp lệ');
 
         const { rows } = await client.query(
-            'SELECT * FROM transactions WHERE transaction_id = $1 AND user_id = $2 AND deleted_at IS NULL',
+            `SELECT * FROM transactions
+             WHERE transaction_id = $1 AND deleted_at IS NULL
+               AND ((wallet_id IS NULL AND user_id = $2)
+                    OR wallet_id IN (SELECT wallet_id FROM wallet_members WHERE user_id = $2))
+             FOR UPDATE`,
             [id, userId]
         );
         if (rows.length === 0) throw notFound('Không tìm thấy giao dịch');
@@ -297,6 +366,12 @@ async function remove(userId, transactionId, options = {}) {
 
         await client.query('UPDATE transactions SET deleted_at = NOW(), updated_at = NOW() WHERE transaction_id = $1', [id]);
         const balance = await walletService.syncUserBalance(client, userId);
+        if (tx.wallet_id) {
+            await activityLog.record(client, {
+                walletId: tx.wallet_id, actorUserId: userId, transactionId: id,
+                action: 'TRANSACTION_DELETED', details: { amount: Number(tx.amount), type: tx.type, note: tx.note }
+            });
+        }
 
         if (ownsClient) await client.query('COMMIT');
         return { message: 'Đã xóa giao dịch và cập nhật lại số dư', balance };

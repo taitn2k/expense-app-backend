@@ -20,6 +20,7 @@ function mapWallet(row) {
         currency: row.currency,
         balance: Number(row.balance || 0),
         is_shared: row.is_shared,
+        approval_threshold: Number(row.approval_threshold || 0),
         is_archived: row.is_archived,
         note: row.note,
         member_count: Number(row.member_count || 0),
