@@ -8,7 +8,8 @@ function round(value, digits = 2) {
 function percentChange(current, previous) {
     const cur = Number(current) || 0;
     const prev = Number(previous) || 0;
-    if (prev === 0) return cur === 0 ? 0 : 100;
+    // A percentage change from zero has no finite mathematical value.
+    if (prev === 0) return cur === 0 ? 0 : null;
     return round(((cur - prev) / Math.abs(prev)) * 100);
 }
 

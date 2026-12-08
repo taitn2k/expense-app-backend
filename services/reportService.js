@@ -5,7 +5,7 @@ const reportMath = require('./reportMath');
 const { parsePagination, parseAmountRange, money } = require('../utils/query');
 const { parseId, parseOptionalId } = require('../utils/ids');
 const {
-    todayInVietnam, monthRange, periodRange, previousPeriodRange,
+    todayInVietnam, monthRange, periodRange, previousPeriodRange, addDays,
     startOfMonth, endOfMonth, daysInMonth, diffDays, monthsBetween
 } = require('../utils/dates');
 
@@ -144,7 +144,13 @@ async function compare(userId, query = {}) {
     const current = query.from && query.to
         ? { start: query.from, end: query.to }
         : periodRange(period, anchor);
-    const previous = previousPeriodRange(period, current.start);
+    const previous = query.from && query.to
+        ? (() => {
+            const length = diffDays(current.start, current.end) + 1;
+            const end = addDays(current.start, -1);
+            return { start: addDays(end, -(length - 1)), end };
+        })()
+        : previousPeriodRange(period, current.start);
 
     const [currentTotals, previousTotals, currentCategories, previousCategories] = await Promise.all([
         totals(userId, { from: current.start, to: current.end }, query),

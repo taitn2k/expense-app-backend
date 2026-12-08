@@ -23,9 +23,9 @@ describe('Tính toán báo cáo', () => {
         expect(compare.change.expense_diff).toBe(500000);
     });
 
-    test('kỳ trước bằng 0 thì phần trăm là 100 khi có phát sinh', () => {
+    test('kỳ trước bằng 0 thì phần trăm không xác định khi có phát sinh', () => {
         const compare = reportMath.compareTotals({ income: 500000, expense: 0 }, { income: 0, expense: 0 });
-        expect(compare.change.income_percent).toBe(100);
+        expect(compare.change.income_percent).toBeNull();
         expect(compare.change.expense_percent).toBe(0);
     });
 
@@ -62,5 +62,6 @@ describe('Tính toán báo cáo', () => {
         expect(reportMath.percentChange(0, 0)).toBe(0);
         expect(reportMath.percentChange(50, -100)).toBe(150);
         expect(reportMath.percentChange(100, 200)).toBe(-50);
+        expect(reportMath.percentChange(1, 0)).toBeNull();
     });
 });
