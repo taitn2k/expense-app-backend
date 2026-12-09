@@ -161,6 +161,57 @@ describe('Ví và chuyển khoản nội bộ (double-entry)', () => {
         expect(res.status).toBe(400);
         expect(res.body.message).toBe('Ví nguồn và ví đích phải khác nhau');
     });
+
+    test('xóa ví sẽ xóa lịch sử gắn với ví và hoàn tác chuyển khoản trên ví còn lại', async () => {
+        const created = await request(app)
+            .post('/api/wallets')
+            .set(auth())
+            .send({ name: 'Ví cần xóa lịch sử', type: 'CASH', opening_balance: 100000 })
+            .expect(201);
+        const walletToDelete = created.body.wallet.wallet_id;
+
+        const split = await request(app)
+            .post('/api/debts/split-bill')
+            .set(auth())
+            .send({
+                bill_name: 'Hóa đơn thử xóa', total_amount: 10000, mode: 'EQUAL', participants: ['Bạn thử'],
+                category_id: categoryExpense, wallet_id: walletToDelete, client_ref: `itest-purge-${Date.now()}`
+            })
+            .expect(201);
+        expect(split.body.loans).toHaveLength(1);
+
+        const manualDebt = await request(app)
+            .post('/api/debts')
+            .set(auth())
+            .send({ counterparty: 'Khoản vay giữ lại', direction: 'BORROWED', principal: 50000 })
+            .expect(201);
+        await request(app)
+            .post(`/api/debts/${manualDebt.body.debt.debt_id}/payments`)
+            .set(auth())
+            .send({ amount: 5000, wallet_id: walletToDelete })
+            .expect(201);
+
+        await request(app)
+            .post('/api/wallets/transfer')
+            .set(auth())
+            .send({ from_wallet_id: walletToDelete, to_wallet_id: walletB, amount: 1000 })
+            .expect(201);
+        const beforeDelete = await request(app).get('/api/wallets').set(auth()).expect(200);
+        const balanceBeforeDelete = beforeDelete.body.wallets.find((item) => item.wallet_id === walletB).balance;
+
+        const deleted = await request(app).delete(`/api/wallets/${walletToDelete}/history`).set(auth()).expect(200);
+        expect(deleted.body.deleted.bills).toBe(1);
+        expect(deleted.body.deleted.debts).toBe(1);
+        expect(deleted.body.deleted.transfers).toBe(1);
+        expect(deleted.body.deleted.debt_payments).toBe(1);
+
+        const afterDelete = await request(app).get('/api/wallets').set(auth()).expect(200);
+        expect(afterDelete.body.wallets.some((item) => item.wallet_id === walletToDelete)).toBe(false);
+        expect(afterDelete.body.wallets.find((item) => item.wallet_id === walletB).balance).toBe(balanceBeforeDelete - 1000);
+        const reopenedDebt = await request(app).get(`/api/debts/${manualDebt.body.debt.debt_id}`).set(auth()).expect(200);
+        expect(reopenedDebt.body.status).toBe('OPEN');
+        expect(reopenedDebt.body.paid_amount).toBe(0);
+    });
 });
 
 describe('Ngân sách theo danh mục và theo kỳ', () => {

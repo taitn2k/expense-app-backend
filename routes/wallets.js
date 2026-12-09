@@ -56,6 +56,7 @@ router.put('/:id', validate({
         is_archived: [R.boolean('Lưu trữ')]
     }
 }), asyncHandler(controller.update));
+router.delete('/:id/history', asyncHandler(controller.destroyWithHistory));
 router.delete('/:id', asyncHandler(controller.destroy));
 router.get('/:id/ledger', asyncHandler(controller.ledger));
 router.get('/:id/activity', asyncHandler(controller.activity));

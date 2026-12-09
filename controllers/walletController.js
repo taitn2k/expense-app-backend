@@ -27,6 +27,11 @@ async function destroy(req, res) {
     res.json(await walletService.archiveWallet(req.user.user_id, req.params.id));
 }
 
+/** DELETE /api/wallets/:id/history - xoá ví và lịch sử gắn với ví. */
+async function destroyWithHistory(req, res) {
+    res.json(await walletService.deleteWalletAndHistory(req.user.user_id, req.params.id));
+}
+
 /** POST /api/wallets/transfer - chuyển khoản nội bộ, ghi sổ kép */
 async function transfer(req, res) {
     const result = await walletService.transfer(req.user.user_id, req.body);
@@ -79,4 +84,4 @@ async function reviewApproval(req, res) {
     res.json(await walletActivityService.review(req.user.user_id, req.params.approvalId, req.body.decision));
 }
 
-module.exports = { index, store, show, update, destroy, transfer, transfers, ledger, members, addMember, removeMember, reconcile, activity, setApprovalThreshold, approvals, reviewApproval };
+module.exports = { index, store, show, update, destroy, destroyWithHistory, transfer, transfers, ledger, members, addMember, removeMember, reconcile, activity, setApprovalThreshold, approvals, reviewApproval };

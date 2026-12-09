@@ -178,6 +178,155 @@ async function archiveWallet(userId, walletId) {
     return { message: 'Đã lưu trữ ví' };
 }
 
+/** Xoá ví cùng lịch sử, giao dịch và các bản ghi liên quan không thể khôi phục. */
+async function deleteWalletAndHistory(userId, walletId) {
+    const wallet = await assertWalletAccess(userId, walletId, { ownerOnly: true });
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const members = await client.query(
+            'SELECT COUNT(*)::int AS total FROM wallet_members WHERE wallet_id = $1 AND user_id <> $2',
+            [wallet.wallet_id, userId]
+        );
+        if (wallet.is_shared || members.rows[0].total > 0) {
+            throw conflict('Không thể xóa vĩnh viễn lịch sử của ví chia sẻ; bạn có thể lưu trữ ví');
+        }
+
+        const remaining = await client.query(
+            'SELECT COUNT(*)::int AS total FROM wallets WHERE user_id = $1 AND wallet_id <> $2 AND is_archived = FALSE',
+            [userId, wallet.wallet_id]
+        );
+        if (remaining.rows[0].total === 0) throw conflict('Cần giữ lại ít nhất một ví đang hoạt động. Hãy tạo ví khác trước');
+
+        const splits = await client.query('SELECT bill_split_id FROM bill_splits WHERE wallet_id = $1', [wallet.wallet_id]);
+        const splitIds = splits.rows.map((row) => Number(row.bill_split_id));
+        const transfers = await client.query(
+            'SELECT transfer_id, from_wallet_id, to_wallet_id, amount, fee, exchange_rate, transfer_date FROM transfers WHERE from_wallet_id = $1 OR to_wallet_id = $1',
+            [wallet.wallet_id]
+        );
+        const transferIds = transfers.rows.map((row) => Number(row.transfer_id));
+
+        // Khôi phục phần chuyển khoản ghi trên các ví còn lại trước khi xoá bút toán kép.
+        for (const transfer of transfers.rows) {
+            const otherWalletId = Number(transfer.from_wallet_id) === Number(wallet.wallet_id)
+                ? transfer.to_wallet_id : transfer.from_wallet_id;
+            const reverseDelta = Number(transfer.from_wallet_id) === Number(wallet.wallet_id)
+                ? -Number((Number(transfer.amount) * Number(transfer.exchange_rate)).toFixed(2))
+                : Number(transfer.amount) + Number(transfer.fee);
+            await client.query(
+                'UPDATE wallets SET balance = COALESCE(balance, 0) + $1, updated_at = NOW() WHERE wallet_id = $2',
+                [reverseDelta, otherWalletId]
+            );
+        }
+
+        const impactedDebts = await client.query(
+            `SELECT DISTINCT dp.debt_id FROM debt_payments dp JOIN debts d ON d.debt_id = dp.debt_id
+             WHERE dp.wallet_id = $1 AND NOT EXISTS (
+                 SELECT 1 FROM bill_splits bs WHERE bs.bill_split_id = d.bill_split_id AND bs.wallet_id = $1
+             )`,
+            [wallet.wallet_id]
+        );
+        let splitPaymentCount = 0;
+        if (splitIds.length > 0) {
+            const paymentCount = await client.query(
+                'SELECT COUNT(*)::int AS total FROM debt_payments WHERE debt_id IN (SELECT debt_id FROM debts WHERE bill_split_id = ANY($1::bigint[]))',
+                [splitIds]
+            );
+            splitPaymentCount = paymentCount.rows[0].total;
+        }
+        const directPayments = await client.query(
+            `DELETE FROM debt_payments dp WHERE dp.wallet_id = $1 AND NOT EXISTS (
+                SELECT 1 FROM debts d JOIN bill_splits bs ON bs.bill_split_id = d.bill_split_id
+                WHERE d.debt_id = dp.debt_id AND bs.wallet_id = $1
+             ) RETURNING payment_id`,
+            [wallet.wallet_id]
+        );
+        let billDebtCount = 0;
+        if (splitIds.length > 0) {
+            const billDebts = await client.query(
+                'DELETE FROM debts WHERE bill_split_id = ANY($1::bigint[]) RETURNING debt_id', [splitIds]
+            );
+            billDebtCount = billDebts.rowCount;
+        }
+        const impactedDebtIds = impactedDebts.rows.map((row) => Number(row.debt_id));
+        if (impactedDebtIds.length > 0) {
+            await client.query(
+                `UPDATE debts d SET status = CASE WHEN COALESCE((
+                    SELECT SUM(dp.principal_part) FROM debt_payments dp WHERE dp.debt_id = d.debt_id
+                 ), 0) >= d.principal THEN 'CLOSED' ELSE 'OPEN' END, updated_at = NOW()
+                 WHERE d.debt_id = ANY($1::int[])`,
+                [impactedDebtIds]
+            );
+        }
+
+        await client.query(
+            `DELETE FROM goal_contributions WHERE wallet_id = $1 OR transaction_id IN (
+                SELECT transaction_id FROM transactions WHERE wallet_id = $1 OR transfer_id = ANY($2::int[])
+             )`,
+            [wallet.wallet_id, transferIds]
+        );
+        await client.query('DELETE FROM recurring_transactions WHERE wallet_id = $1', [wallet.wallet_id]);
+        await client.query('DELETE FROM expense_approval_requests WHERE wallet_id = $1', [wallet.wallet_id]);
+        await client.query('DELETE FROM budgets WHERE wallet_id = $1', [wallet.wallet_id]);
+        let billSplitCount = 0;
+        if (splitIds.length > 0) {
+            const deletedSplits = await client.query(
+                'DELETE FROM bill_splits WHERE bill_split_id = ANY($1::bigint[]) RETURNING bill_split_id', [splitIds]
+            );
+            billSplitCount = deletedSplits.rowCount;
+        }
+        let deletedFeeTransactions = 0;
+        for (const transfer of transfers.rows) {
+            const feeTransactions = await client.query(
+                'DELETE FROM transactions WHERE transfer_id = $1 RETURNING transaction_id', [transfer.transfer_id]
+            );
+            deletedFeeTransactions += feeTransactions.rowCount;
+            if (feeTransactions.rowCount === 0 && Number(transfer.fee) > 0) {
+                const sourceWalletId = Number(transfer.from_wallet_id);
+                const targetWalletId = Number(transfer.to_wallet_id);
+                const legacyFee = await client.query(
+                    `DELETE FROM transactions WHERE transaction_id = (
+                        SELECT transaction_id FROM transactions
+                        WHERE wallet_id = $1 AND amount = $2 AND transaction_date = $3
+                          AND note = $4 AND transfer_id IS NULL
+                        ORDER BY transaction_id DESC LIMIT 1
+                     ) RETURNING transaction_id`,
+                    [sourceWalletId, transfer.fee, transfer.transfer_date,
+                        `Phí chuyển khoản ví #${sourceWalletId} -> #${targetWalletId}`]
+                );
+                deletedFeeTransactions += legacyFee.rowCount;
+            }
+        }
+        const deletedTransactions = await client.query(
+            'DELETE FROM transactions WHERE wallet_id = $1 OR transfer_id = ANY($2::int[]) RETURNING transaction_id',
+            [wallet.wallet_id, transferIds]
+        );
+        const deletedTransfers = await client.query(
+            'DELETE FROM transfers WHERE from_wallet_id = $1 OR to_wallet_id = $1 RETURNING transfer_id',
+            [wallet.wallet_id]
+        );
+        await client.query('DELETE FROM wallets WHERE wallet_id = $1 AND user_id = $2', [wallet.wallet_id, userId]);
+        await syncUserBalance(client, userId);
+        await client.query('COMMIT');
+
+        return {
+            message: 'Đã xóa ví và lịch sử liên quan',
+            deleted: {
+                transactions: deletedTransactions.rowCount + deletedFeeTransactions,
+                transfers: deletedTransfers.rowCount,
+                bills: billSplitCount,
+                debts: billDebtCount,
+                debt_payments: directPayments.rowCount + splitPaymentCount
+            }
+        };
+    } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+    } finally {
+        client.release();
+    }
+}
+
 /** Cộng/trừ số dư ví trong một giao dịch DB đang mở. */
 async function applyWalletDelta(client, walletId, delta) {
     const { rows } = await client.query(
@@ -300,9 +449,9 @@ async function transfer(userId, data) {
         if (fee > 0) {
             const feeCategoryId = await ensureFeeCategory(client);
             const feeTx = await client.query(
-                `INSERT INTO transactions (user_id, category_id, amount, type, note, transaction_date, wallet_id, currency)
-                 VALUES ($1, $2, $3, 'EXPENSE', $4, $5, $6, $7) RETURNING transaction_id`,
-                [userId, feeCategoryId, fee, `Phí chuyển khoản ví #${fromWalletId} -> #${toWalletId}`, transferDate, fromWalletId, from.currency]
+                `INSERT INTO transactions (user_id, category_id, amount, type, note, transaction_date, wallet_id, currency, transfer_id)
+                 VALUES ($1, $2, $3, 'EXPENSE', $4, $5, $6, $7, $8) RETURNING transaction_id`,
+                [userId, feeCategoryId, fee, `Phí chuyển khoản ví #${fromWalletId} -> #${toWalletId}`, transferDate, fromWalletId, from.currency, transferId]
             );
             feeTransactionId = feeTx.rows[0].transaction_id;
         }
@@ -552,6 +701,7 @@ module.exports = {
     createWallet,
     updateWallet,
     archiveWallet,
+    deleteWalletAndHistory,
     applyWalletDelta,
     syncUserBalance,
     transfer,
