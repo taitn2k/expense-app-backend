@@ -14,6 +14,21 @@ describe('Chia hóa đơn', () => {
         expect(result.my_share + result.participants.reduce((sum, person) => sum + person.share, 0)).toBe(100);
     });
 
+    test('chấp nhận người tham gia làm người thanh toán', () => {
+        const result = splitBillMath.calculate({
+            bill_name: 'Ăn tối', total_amount: 100, mode: 'EQUAL', participants: ['An', 'Bình'], payer: 'An'
+        });
+
+        expect(result.payer).toBe('An');
+        expect(result.my_share).toBe(33.34);
+    });
+
+    test('từ chối người thanh toán không có trong hóa đơn', () => {
+        expect(() => splitBillMath.calculate({
+            bill_name: 'Ăn tối', total_amount: 100, mode: 'EQUAL', participants: ['An'], payer: 'Bình'
+        })).toThrow('Người thanh toán phải là bạn hoặc người tham gia hóa đơn');
+    });
+
     test('chia theo món, gom các món mỗi người thành phần chi hoặc khoản cho vay', () => {
         const result = splitBillMath.calculate({
             bill_name: 'Ăn trưa', total_amount: 180000, mode: 'ITEMS', participants: ['An', 'Bình'],

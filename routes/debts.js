@@ -22,6 +22,7 @@ router.post('/split-bill', validate({
         bill_name: [R.required('Tên hóa đơn'), R.maxLength('Tên hóa đơn', 120)],
         total_amount: [R.required('Tổng hóa đơn'), R.number('Tổng hóa đơn'), R.positive('Tổng hóa đơn')],
         mode: [R.required('Cách chia'), R.oneOf('Cách chia', ['EQUAL', 'ITEMS'])],
+        payer: [R.maxLength('Người thanh toán', 120)],
         participants: [R.required('Danh sách bạn bè')],
         category_id: [R.required('Danh mục chi tiêu'), R.int('Danh mục chi tiêu'), R.min('Danh mục chi tiêu', 1)],
         wallet_id: [R.int('Ví'), R.min('Ví', 1)],

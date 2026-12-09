@@ -31,6 +31,11 @@ function calculate(data = {}) {
 
     const totalCents = toCents(data.total_amount, 'Tổng hóa đơn');
     const participants = normalizeParticipants(data.participants);
+    const payerInput = String(data.payer || 'Tôi').trim();
+    const payer = PERSONAL_LABELS.has(payerInput.toLocaleLowerCase('vi'))
+        ? 'Tôi'
+        : participants.find((name) => name.toLocaleLowerCase('vi') === payerInput.toLocaleLowerCase('vi'));
+    if (!payer) throw badRequest('Người thanh toán phải là bạn hoặc người tham gia hóa đơn');
     const mode = String(data.mode || '').toUpperCase();
     if (!['EQUAL', 'ITEMS'].includes(mode)) throw badRequest('Cách chia chỉ nhận EQUAL hoặc ITEMS');
 
@@ -70,6 +75,7 @@ function calculate(data = {}) {
         bill_name: billName,
         total_amount: totalCents / 100,
         mode,
+        payer,
         my_share: myCents / 100,
         participants: participants.map((name) => ({ name, share: friendCents.get(name) / 100 }))
             .filter((person) => person.share > 0),

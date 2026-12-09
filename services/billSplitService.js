@@ -24,6 +24,7 @@ async function existingSplit(userId, clientRef, client) {
         bill_split_id: split.bill_split_id,
         bill_name: split.bill_name,
         mode: split.mode,
+        payer: split.details && split.details.payer || 'Tôi',
         total_amount: Number(split.total_amount),
         my_share: Number(split.my_share),
         personal_expense: expense,
@@ -64,7 +65,7 @@ async function create(userId, data = {}) {
              VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
              ON CONFLICT (user_id, client_ref) DO NOTHING RETURNING bill_split_id`,
             [userId, walletId, split.bill_name, split.total_amount, split.my_share, split.mode,
-                JSON.stringify({ participants: split.participants, items: split.items }), clientRef]
+                JSON.stringify({ payer: split.payer, participants: split.participants, items: split.items }), clientRef]
         );
         if (inserted.rows.length === 0) {
             const concurrent = await existingSplit(userId, clientRef, client);
@@ -88,27 +89,36 @@ async function create(userId, data = {}) {
             expense = result.transaction;
             balance = result.balance;
             await client.query('UPDATE bill_splits SET transaction_id = $1 WHERE bill_split_id = $2', [expense.transaction_id, billSplitId]);
+            if (split.payer !== 'Tôi') {
+                await walletService.applyWalletDelta(client, walletId, split.my_share);
+                balance = await walletService.syncUserBalance(client, userId);
+            }
         } else {
             const category = await client.query('SELECT category_id FROM categories WHERE category_id = $1 AND type = \'EXPENSE\'', [categoryId]);
             if (category.rows.length === 0) throw badRequest('Danh mục phải là danh mục chi tiêu');
         }
 
         const loans = [];
-        for (const person of split.participants) {
-            const assignedItems = split.items.filter((item) => item.person === person.name).map((item) => item.label);
+        const debtsToCreate = split.payer === 'Tôi'
+            ? split.participants.map((person) => ({ person: person.name, amount: person.share, direction: 'LENT' }))
+            : (split.my_share > 0 ? [{ person: split.payer, amount: split.my_share, direction: 'BORROWED' }] : []);
+        for (const debtInfo of debtsToCreate) {
+            const assignedItems = split.items.filter((item) => item.person === debtInfo.person).map((item) => item.label);
             const itemNote = assignedItems.length > 0 ? `: ${assignedItems.join(', ')}` : '';
-            const note = `Chia hóa đơn "${split.bill_name}"${split.mode === 'ITEMS' ? ` (theo món${itemNote})` : ' (chia đều)'}`.slice(0, 255);
+            const note = split.payer === 'Tôi'
+                ? `Chia hóa đơn "${split.bill_name}"${split.mode === 'ITEMS' ? ` (theo món${itemNote})` : ' (chia đều)'}`.slice(0, 255)
+                : `Bạn đã thanh toán hóa đơn "${split.bill_name}"; tôi nợ phần của mình`.slice(0, 255);
             const debt = await client.query(
                 `INSERT INTO debts (user_id, counterparty, direction, principal, interest_rate, interest_type,
                                     term_months, currency, start_date, note, bill_split_id)
-                 VALUES ($1, $2, 'LENT', $3, 0, 'SIMPLE', 0, $4, $5, $6, $7)
+                 VALUES ($1, $2, $8, $3, 0, 'SIMPLE', 0, $4, $5, $6, $7)
                  RETURNING debt_id, counterparty, principal`,
-                [userId, person.name, person.share, wallet.currency || config.defaultCurrency, date, note, billSplitId]
+                [userId, debtInfo.person, debtInfo.amount, wallet.currency || config.defaultCurrency, date, note, billSplitId, debtInfo.direction]
             );
             loans.push({ ...debt.rows[0], principal: Number(debt.rows[0].principal) });
         }
 
-        const friendTotal = Number((split.total_amount - split.my_share).toFixed(2));
+        const friendTotal = split.payer === 'Tôi' ? Number((split.total_amount - split.my_share).toFixed(2)) : 0;
         if (friendTotal > 0) {
             await walletService.applyWalletDelta(client, walletId, -friendTotal);
             balance = await walletService.syncUserBalance(client, userId);
@@ -126,6 +136,7 @@ async function create(userId, data = {}) {
             bill_split_id: billSplitId,
             bill_name: split.bill_name,
             mode: split.mode,
+            payer: split.payer,
             total_amount: split.total_amount,
             my_share: split.my_share,
             personal_expense: expense,
