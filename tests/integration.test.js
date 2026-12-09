@@ -351,6 +351,52 @@ describe('Nợ - cho vay có lãi suất và kỳ trả', () => {
         const walletAfter = after.body.wallets.find((item) => item.wallet_id === walletB).balance;
         expect(walletBefore - walletAfter).toBeCloseTo(1120000, 2);
     });
+
+    test('không cho trả vượt số còn lại', async () => {
+        const current = await request(app).get(`/api/debts/${debtId}`).set(auth()).expect(200);
+        const closeEarly = await request(app)
+            .put(`/api/debts/${debtId}`)
+            .set(auth())
+            .send({ status: 'CLOSED' })
+            .expect(409);
+        expect(closeEarly.body.message).toContain('thanh toán đủ');
+        const overpay = await request(app)
+            .post(`/api/debts/${debtId}/payments`)
+            .set(auth())
+            .send({ amount: current.body.remaining_amount + 1000 })
+            .expect(400);
+        expect(overpay.body.message).toContain('vượt quá số còn lại');
+    });
+
+    test('chỉ đưa khoản vay vào lịch sử sau khi thanh toán đủ cả gốc và lãi', async () => {
+        const created = await request(app)
+            .post('/api/debts')
+            .set(auth())
+            .send({ counterparty: 'Khoản trả một lần', direction: 'BORROWED', principal: 1000, interest_rate: 12, term_months: 0 })
+            .expect(201);
+        const settledId = created.body.debt.debt_id;
+
+        const firstPayment = await request(app)
+            .post(`/api/debts/${settledId}/payments`)
+            .set(auth())
+            .send({ amount: 1000 })
+            .expect(201);
+        expect(firstPayment.body.debt.status).toBe('OPEN');
+        expect(firstPayment.body.debt.remaining_amount).toBe(10);
+
+        const finalPayment = await request(app)
+            .post(`/api/debts/${settledId}/payments`)
+            .set(auth())
+            .send({ amount: 10 })
+            .expect(201);
+        expect(finalPayment.body.debt.status).toBe('CLOSED');
+        expect(finalPayment.body.debt.remaining_amount).toBe(0);
+
+        const active = await request(app).get('/api/debts?status=OPEN&limit=100').set(auth()).expect(200);
+        const history = await request(app).get('/api/debts?status=CLOSED&limit=100').set(auth()).expect(200);
+        expect(active.body.debts.some((debt) => debt.debt_id === settledId)).toBe(false);
+        expect(history.body.debts.some((debt) => debt.debt_id === settledId)).toBe(true);
+    });
 });
 
 describe('Mục tiêu tiết kiệm gắn ví', () => {

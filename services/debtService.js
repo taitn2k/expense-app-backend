@@ -41,9 +41,11 @@ function mapDebt(row, payments = []) {
         startDate: base.start_date,
         payments
     });
+    const status = summary.remaining_amount <= 0.005 ? 'CLOSED' : 'OPEN';
 
     return {
         ...base,
+        status,
         paid_amount: summary.paid_amount,
         paid_principal: summary.paid_principal,
         paid_interest: summary.paid_interest,
@@ -57,7 +59,7 @@ function mapDebt(row, payments = []) {
         next_payment: summary.next_payment,
         progress_percent: summary.progress_percent,
         payment_count: payments.length,
-        overdue: base.due_date ? base.due_date < todayInVietnam() && base.status === 'OPEN' : false
+        overdue: base.due_date ? base.due_date < todayInVietnam() && status === 'OPEN' : false
     };
 }
 
@@ -85,10 +87,6 @@ async function list(userId, query = {}) {
         params.push(String(query.direction).toUpperCase());
         where += ` AND d.direction = $${params.length}`;
     }
-    if (query.status) {
-        params.push(String(query.status).toUpperCase());
-        where += ` AND d.status = $${params.length}`;
-    }
     if (query.q) {
         params.push(`%${String(query.q).trim()}%`);
         where += ` AND d.counterparty ILIKE $${params.length}`;
@@ -96,23 +94,25 @@ async function list(userId, query = {}) {
 
     const { rows } = await pool.query(
         `SELECT d.* FROM debts d WHERE ${where}
-         ORDER BY d.status, d.start_date DESC
-         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-        [...params, limit, offset]
+         ORDER BY d.start_date DESC, d.debt_id DESC`,
+        params
     );
-    const { rows: countRows } = await pool.query(`SELECT COUNT(*)::int AS total FROM debts d WHERE ${where}`, params);
 
     const payments = await paymentsOf(rows.map((row) => row.debt_id));
-    const debts = rows.map((row) => mapDebt(row, payments.get(row.debt_id) || []));
+    const allDebts = rows.map((row) => mapDebt(row, payments.get(row.debt_id) || []));
+    const filteredDebts = query.status
+        ? allDebts.filter((debt) => debt.status === String(query.status).toUpperCase())
+        : allDebts;
+    const debts = filteredDebts.slice(offset, offset + limit);
 
-    const totals = debts.reduce((acc, debt) => {
+    const totals = filteredDebts.reduce((acc, debt) => {
         const key = debt.direction === 'LENT' ? 'lent' : 'borrowed';
         acc[key].principal = Number((acc[key].principal + debt.principal).toFixed(2));
         acc[key].remaining = Number((acc[key].remaining + debt.remaining_amount).toFixed(2));
         return acc;
     }, { lent: { principal: 0, remaining: 0 }, borrowed: { principal: 0, remaining: 0 } });
 
-    const total = countRows[0].total;
+    const total = filteredDebts.length;
     return {
         page,
         limit,
@@ -180,6 +180,12 @@ async function update(userId, debtId, data) {
     if (data.status !== undefined) {
         const status = String(data.status).toUpperCase();
         if (!['OPEN', 'CLOSED'].includes(status)) throw badRequest('Trạng thái khoản nợ phải là OPEN hoặc CLOSED');
+        if (status === 'CLOSED' && current.remaining_amount > 0.005) {
+            throw conflict('Chỉ có thể chuyển khoản nợ sang lịch sử sau khi thanh toán đủ');
+        }
+        if (status === 'OPEN' && current.remaining_amount <= 0.005) {
+            throw conflict('Khoản nợ đã tất toán không thể mở lại');
+        }
         push('status', status);
     }
     if (data.principal !== undefined) {
@@ -255,10 +261,13 @@ async function schedule(userId, debtId) {
 /** Ghi nhận một lần trả nợ: tách lãi trước, gốc sau; tuỳ chọn trừ vào ví. */
 async function addPayment(userId, debtId, data) {
     const debt = await getById(userId, debtId);
-    if (debt.status === 'CLOSED') throw conflict('Khoản nợ đã tất toán');
+    if (debt.remaining_amount <= 0.005) throw conflict('Khoản nợ đã tất toán');
 
     const amount = Number(data.amount);
     if (!(amount > 0)) throw badRequest('Số tiền trả phải lớn hơn 0');
+    if (amount - debt.remaining_amount > 0.005) {
+        throw badRequest(`Số tiền trả vượt quá số còn lại ${debt.remaining_amount}`);
+    }
 
     const walletId = parseOptionalId(data.wallet_id);
     if (walletId) await wallets().assertWalletAccess(userId, walletId);
@@ -274,7 +283,7 @@ async function addPayment(userId, debtId, data) {
                 interestType: debt.interest_type,
                 startDate: debt.start_date
             }),
-            paidInstallmentsCount: debt.paid_installments,
+            paidAmount: debt.paid_amount,
             amount
         })
         : debtMath.splitPayment({
@@ -302,12 +311,12 @@ async function addPayment(userId, debtId, data) {
         }
 
         const updatedSummary = await client.query(
-            'SELECT COALESCE(SUM(principal_part), 0) AS principal_paid FROM debt_payments WHERE debt_id = $1',
+            'SELECT COALESCE(SUM(amount), 0) AS paid_amount FROM debt_payments WHERE debt_id = $1',
             [debt.debt_id]
         );
-        if (Number(updatedSummary.rows[0].principal_paid) >= debt.principal) {
-            await client.query("UPDATE debts SET status = 'CLOSED', updated_at = NOW() WHERE debt_id = $1", [debt.debt_id]);
-        }
+        const settled = Number(updatedSummary.rows[0].paid_amount) >= debt.total_payable - 0.005;
+        await client.query('UPDATE debts SET status = $1, updated_at = NOW() WHERE debt_id = $2',
+            [settled ? 'CLOSED' : 'OPEN', debt.debt_id]);
 
         await client.query('COMMIT');
     } catch (err) {
@@ -339,22 +348,22 @@ async function payoffPlan(userId, query = {}) {
     }
 
     const { rows } = await pool.query(
-        "SELECT * FROM debts WHERE user_id = $1 AND direction = 'BORROWED' AND status = 'OPEN' ORDER BY debt_id",
+        "SELECT * FROM debts WHERE user_id = $1 AND direction = 'BORROWED' ORDER BY debt_id",
         [userId]
     );
     const payments = await paymentsOf(rows.map((row) => row.debt_id));
 
-    const debts = rows.map((row) => {
-        const debt = mapDebt(row, payments.get(row.debt_id) || []);
-        return {
+    const debts = rows
+        .map((row) => mapDebt(row, payments.get(row.debt_id) || []))
+        .filter((debt) => debt.status === 'OPEN')
+        .map((debt) => ({
             debt_id: debt.debt_id,
             name: debt.counterparty,
             balance: debt.outstanding_principal,
             annual_rate: debt.interest_rate,
             // Không kỳ hạn: trả một lần đúng phần gốc còn lại; có kỳ hạn: trả kỳ kế tiếp
             monthly_payment: debt.term_months > 0 ? debt.next_payment : debt.outstanding_principal
-        };
-    });
+        }));
 
     const plan = payoffMath.payoffPlan({ debts, extra: rawExtra, strategy });
 

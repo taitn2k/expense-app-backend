@@ -68,6 +68,15 @@ describe('Tính lãi và lịch trả nợ', () => {
         expect(overpay.extra_principal).toBeCloseTo(500000, 2);
     });
 
+    test('trả một kỳ thành nhiều lần vẫn phân bổ đúng lãi và gốc còn lại', () => {
+        const schedule = debtMath.buildSchedule({ principal: 12000000, annualRate: 12, termMonths: 12, startDate: '2026-01-01' });
+        const firstPart = debtMath.allocatePayment({ schedule, paidAmount: 0, amount: 560000 });
+        const secondPart = debtMath.allocatePayment({ schedule, paidAmount: 560000, amount: 560000 });
+
+        expect(firstPart).toEqual({ interest_part: 60000, principal_part: 500000, extra_principal: 0 });
+        expect(secondPart).toEqual({ interest_part: 60000, principal_part: 500000, extra_principal: 0 });
+    });
+
     test('paidInstallments suy ra số kỳ đã trả từ số gốc đã trả', () => {
         const schedule = debtMath.buildSchedule({ principal: 12000000, annualRate: 0, termMonths: 12, startDate: '2026-01-01' });
         expect(debtMath.paidInstallments(schedule, 0)).toBe(0);
@@ -95,5 +104,11 @@ describe('Tính lãi và lịch trả nợ', () => {
         expect(summary.next_due_date).toBe('2026-04-01');
         expect(summary.progress_percent).toBeGreaterThan(0);
         expect(summary.total_payable).toBeGreaterThan(12000000);
+    });
+
+    test('kỳ chỉ được xem là đã trả đủ khi đã trả đủ tổng tiền kỳ', () => {
+        const schedule = debtMath.buildSchedule({ principal: 12000000, annualRate: 12, termMonths: 12, startDate: '2026-01-01' });
+        expect(debtMath.paidPeriodsByAmount(schedule, 1119999)).toBe(0);
+        expect(debtMath.paidPeriodsByAmount(schedule, 1120000)).toBe(1);
     });
 });

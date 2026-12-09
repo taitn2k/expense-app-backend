@@ -88,19 +88,27 @@ function paidInstallments(schedule = [], paidPrincipal = 0) {
  * Phân bổ một lần thanh toán theo lịch trả nợ: trả lần lượt từng kỳ (lãi + gốc theo tỉ lệ
  * của kỳ đó), phần vượt quá toàn bộ lịch được tính vào gốc.
  */
-function allocatePayment({ schedule = [], paidInstallmentsCount = 0, amount }) {
+function allocatePayment({ schedule = [], paidInstallmentsCount = 0, paidAmount = null, amount }) {
     let remaining = round(amount);
     let interest = 0;
     let principal = 0;
     let extraPrincipal = 0;
+    let priorPaid = paidAmount === null ? null : round(paidAmount);
 
-    for (let index = paidInstallmentsCount; index < schedule.length && remaining > 0; index += 1) {
+    for (let index = 0; index < schedule.length && remaining > 0; index += 1) {
         const item = schedule[index];
+        if (priorPaid === null && index < paidInstallmentsCount) continue;
         if (!(item.payment > 0)) continue;
-        const part = Math.min(remaining, item.payment);
-        const ratio = part / item.payment;
-        interest = round(interest + item.interest * ratio);
-        principal = round(principal + item.principal * ratio);
+        const paidInPeriod = priorPaid === null ? 0 : Math.min(priorPaid, item.payment);
+        if (priorPaid !== null) priorPaid = round(priorPaid - paidInPeriod);
+        const periodBalance = round(item.payment - paidInPeriod);
+        if (periodBalance <= 0) continue;
+        const part = Math.min(remaining, periodBalance);
+        const ratio = part / periodBalance;
+        const unpaidInterest = item.interest * (periodBalance / item.payment);
+        const unpaidPrincipal = item.principal * (periodBalance / item.payment);
+        interest = round(interest + unpaidInterest * ratio);
+        principal = round(principal + unpaidPrincipal * ratio);
         remaining = round(remaining - part);
     }
 
@@ -110,6 +118,18 @@ function allocatePayment({ schedule = [], paidInstallmentsCount = 0, amount }) {
     }
 
     return { interest_part: interest, principal_part: principal, extra_principal: extraPrincipal };
+}
+
+/** Số kỳ đã thanh toán đủ theo tổng tiền kỳ, kể cả khi trả góp một kỳ nhiều lần. */
+function paidPeriodsByAmount(schedule = [], paidAmount = 0) {
+    let remaining = round(paidAmount);
+    let count = 0;
+    for (const item of schedule) {
+        if (remaining + 0.005 < item.payment) break;
+        remaining = round(remaining - item.payment);
+        count += 1;
+    }
+    return count;
 }
 
 /** Tách một khoản thanh toán thành phần lãi (trả trước) và phần gốc. */
@@ -135,7 +155,7 @@ function summarizeDebt({ principal, annualRate = 0, termMonths = 0, interestType
     const paidPrincipal = round(payments.reduce((sum, item) => sum + Number(item.principal_part || 0), 0));
 
     const outstandingPrincipal = round(Math.max(0, Number(principal) - paidPrincipal));
-    const paidPeriods = paidInstallments(schedule, paidPrincipal);
+    const paidPeriods = paidPeriodsByAmount(schedule, paidAmount);
     const nextItem = schedule.find((item) => item.period > paidPeriods) || schedule[schedule.length - 1] || null;
 
     return {
@@ -155,4 +175,4 @@ function summarizeDebt({ principal, annualRate = 0, termMonths = 0, interestType
     };
 }
 
-module.exports = { installmentAmount, buildSchedule, splitPayment, summarizeDebt, allocatePayment, paidInstallments, round };
+module.exports = { installmentAmount, buildSchedule, splitPayment, summarizeDebt, allocatePayment, paidInstallments, paidPeriodsByAmount, round };
