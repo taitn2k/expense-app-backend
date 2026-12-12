@@ -9,13 +9,7 @@ router.use(authMiddleware);
 /** @openapi /api/debts: nợ - cho vay có lãi suất và kỳ trả */
 router.get('/', asyncHandler(controller.index));
 
-/** @openapi /api/debts/payoff-plan: mô phỏng trả nợ theo chiến lược avalanche/snowball */
-router.get('/payoff-plan', validate({
-    query: {
-        extra: [R.number('Số tiền trả thêm mỗi tháng'), R.notNegative('Số tiền trả thêm mỗi tháng')],
-        strategy: [R.oneOf('Chiến lược trả nợ', ['AVALANCHE', 'SNOWBALL'])]
-    }
-}), asyncHandler(controller.payoffPlan));
+
 
 router.post('/split-bill', validate({
     body: {
