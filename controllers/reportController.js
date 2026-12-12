@@ -40,4 +40,4 @@ async function overview(req, res) {
     res.json(await reportService.overview(req.user.user_id));
 }
 
-module.exports = { categories, monthly, compare, topExpenses, dashboard, overview };
+module.exports = { categories, monthly, compare, topExpenses, forecast, cashflow, dashboard, overview };
