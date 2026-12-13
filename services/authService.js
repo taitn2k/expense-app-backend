@@ -64,6 +64,16 @@ async function register({ email, fullName, password }) {
         throw conflict('Email này đã được đăng ký và xác thực');
     }
 
+    // Chỉ cho đăng ký khi họ tên chưa từng được dùng. Tài khoản cùng email nhưng chưa xác thực là
+    // lần đăng ký đang dở của chính người này (đăng ký lại để gửi lại OTP) nên vẫn cho qua.
+    const nameTaken = await pool.query(
+        'SELECT user_id FROM Users WHERE LOWER(TRIM(full_name)) = LOWER(TRIM($1)) AND email <> $2 LIMIT 1',
+        [fullName, email]
+    );
+    if (nameTaken.rows.length > 0) {
+        throw conflict('Tên này đã được sử dụng, vui lòng chọn tên khác');
+    }
+
     const bcrypt = require('bcryptjs');
     const hash = await bcrypt.hash(password, 10);
     const baseUsername =

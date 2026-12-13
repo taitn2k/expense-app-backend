@@ -15,6 +15,7 @@ const PASSWORD = 'matkhau123';
 let token = null;
 let refreshToken = null;
 let userId = null;
+let memberUserId = null;
 let walletA = null;
 let walletB = null;
 let categoryExpense = null;
@@ -32,14 +33,40 @@ beforeAll(async () => {
 
 afterAll(async () => {
     if (userId) await pool.query('DELETE FROM users WHERE user_id = $1', [userId]);
+    if (memberUserId) await pool.query('DELETE FROM users WHERE user_id = $1', [memberUserId]);
+    // Lưới an toàn: lần chạy bị hủy giữa đường cũng không để lại tài khoản kiểm thử, nếu không thì
+    // luật "họ tên chưa từng được dùng" sẽ chặn luôn lần chạy sau.
+    await pool.query("DELETE FROM wallet_members WHERE user_id IN (SELECT user_id FROM users WHERE email LIKE 'itest.%')");
+    await pool.query("DELETE FROM users WHERE email LIKE 'itest.%'");
     await pool.end();
 });
 
 describe('Đăng ký - OTP - đăng nhập', () => {
+    test('chặn đăng ký khi họ tên đã được tài khoản khác dùng', async () => {
+        const firstEmail = `itest.trungten.${Date.now()}@example.com`;
+        const duplicate = await request(app)
+            .post('/api/auth/register')
+            .send({ email: firstEmail, password: PASSWORD, full_name: 'Tên Đã Dùng Kiểm Thử' });
+        expect(duplicate.status).toBe(201);
+
+        const reused = await request(app)
+            .post('/api/auth/register')
+            .send({
+                email: `itest.trungten2.${Date.now()}@example.com`,
+                password: PASSWORD,
+                full_name: 'Tên Đã Dùng Kiểm Thử'
+            });
+        expect(reused.status).toBe(409);
+        expect(reused.body.message).toContain('Tên này đã được sử dụng');
+
+        // Dọn tài khoản vừa tạo để lần chạy sau tên này lại chưa từng được dùng.
+        await pool.query('DELETE FROM users WHERE email = $1', [firstEmail]);
+    });
+
     test('đăng ký gửi OTP và xác nhận được tài khoản', async () => {
         const register = await request(app)
             .post('/api/auth/register')
-            .send({ email: EMAIL, password: PASSWORD, full_name: 'Kiểm Thử Tích Hợp' });
+            .send({ email: EMAIL, password: PASSWORD, full_name: `Kiểm Thử Tích Hợp ${Date.now()}` });
         expect(register.status).toBe(201);
         expect(register.body.channel).toBe('dev');
 
@@ -621,11 +648,82 @@ describe('Token của tài khoản đã bị xoá', () => {
     });
 });
 
+describe('Khoản chi bị từ chối hiện cho thành viên', () => {
+    // Test này đi qua đăng ký, OTP, đăng nhập, chia sẻ ví, tạo khoản chi, từ chối và đọc lại:
+    // hơn chục request tuần tự tới DB từ xa nên cần thời gian dài hơn mức mặc định 20 giây.
+    test('chủ ví từ chối thì thành viên đọc được khoản chi bị từ chối', async () => {
+        const memberEmail = `itest.member.${Date.now()}@example.com`;
+        const memberName = `Thành Viên Kiểm Thử ${Date.now()}`;
+
+        await request(app)
+            .post('/api/auth/register')
+            .send({ email: memberEmail, password: PASSWORD, full_name: memberName })
+            .expect(201);
+
+        const otp = await pool.query(
+            "SELECT code FROM OtpCodes WHERE email = $1 AND purpose = 'REGISTER' ORDER BY otp_id DESC LIMIT 1",
+            [memberEmail]
+        );
+        await request(app).post('/api/auth/verify-register').send({ email: memberEmail, code: otp.rows[0].code }).expect(200);
+
+        const memberLogin = await request(app).post('/api/auth/login').send({ email: memberEmail, password: PASSWORD });
+        expect(memberLogin.status).toBe(200);
+        const memberToken = memberLogin.body.token;
+        const memberId = memberLogin.body.user.user_id;
+        memberUserId = memberId;
+
+        // Chủ ví chia sẻ ví rồi đặt ngưỡng duyệt: khoản chi của thành viên phải chờ duyệt.
+        await request(app).post(`/api/wallets/${walletA}/members`).set(auth()).send({ email: memberEmail }).expect(200);
+        await request(app).put(`/api/wallets/${walletA}/approval-threshold`).set(auth()).send({ amount: 50000 }).expect(200);
+
+        const created = await request(app)
+            .post('/api/transactions')
+            .set({ Authorization: `Bearer ${memberToken}` })
+            .send({ category_id: categoryExpense, amount: 200000, type: 'EXPENSE', wallet_id: walletA, note: 'Chi chờ duyệt' });
+        expect(created.status).toBe(202);
+        expect(created.body.pending_approval).toBe(true);
+
+        const pending = await request(app).get(`/api/wallets/${walletA}/approvals`).set(auth()).expect(200);
+        const mine = pending.body.approvals.find((row) => row.requester_name === memberName);
+        expect(mine).toBeTruthy();
+
+        await request(app)
+            .post(`/api/wallets/approvals/${mine.approval_id}/review`)
+            .set(auth())
+            .send({ decision: 'REJECT' })
+            .expect(200);
+
+        // Khoản chi bị từ chối không sinh giao dịch, nên danh sách này là nguồn duy nhất để thành viên biết.
+        const rejected = await request(app)
+            .get(`/api/wallets/${walletA}/approvals/rejected`)
+            .set({ Authorization: `Bearer ${memberToken}` })
+            .expect(200);
+        expect(rejected.body.approvals).toHaveLength(1);
+        expect(Number(rejected.body.approvals[0].amount)).toBe(200000);
+        expect(rejected.body.approvals[0].note).toBe('Chi chờ duyệt');
+
+        // Người ngoài ví không đọc được danh sách này.
+        const outsider = await request(app)
+            .get(`/api/wallets/${walletA}/approvals/rejected`)
+            .set({ Authorization: `Bearer ${tokenFor(99999999)}` });
+        expect(outsider.status).toBe(401);
+
+        // Trả ví về trạng thái cũ để bước dọn dẹp cuối file xoá được tài khoản.
+        await request(app).delete(`/api/wallets/${walletA}/members/${memberId}`).set(auth());
+        await request(app).put(`/api/wallets/${walletA}/approval-threshold`).set(auth()).send({ amount: 0 });
+    }, 90000);
+});
+
 describe('Dọn dẹp', () => {
     test('xoá người dùng kiểm thử (cascade dữ liệu liên quan)', async () => {
         await pool.query('DELETE FROM users WHERE user_id = $1', [userId]);
         const left = await pool.query('SELECT COUNT(*)::int AS total FROM users WHERE user_id = $1', [userId]);
         expect(left.rows[0].total).toBe(0);
         userId = null;
+
+        if (memberUserId) {
+            await pool.query('DELETE FROM users WHERE user_id = $1', [memberUserId]);
+            memberUserId = null;
+        }
     });
 });

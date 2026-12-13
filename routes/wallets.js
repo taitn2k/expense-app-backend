@@ -61,6 +61,8 @@ router.delete('/:id', asyncHandler(controller.destroy));
 router.get('/:id/ledger', asyncHandler(controller.ledger));
 router.get('/:id/activity', asyncHandler(controller.activity));
 router.get('/:id/approvals', asyncHandler(controller.approvals));
+/** @openapi /api/wallets/:id/approvals/rejected: khoản chi đã bị chủ ví từ chối */
+router.get('/:id/approvals/rejected', asyncHandler(controller.rejectedApprovals));
 router.put('/:id/approval-threshold', validate({
     body: { amount: [R.required('Ngưỡng duyệt'), R.number('Ngưỡng duyệt'), R.notNegative('Ngưỡng duyệt')] }
 }), asyncHandler(controller.setApprovalThreshold));

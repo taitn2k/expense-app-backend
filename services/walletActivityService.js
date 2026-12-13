@@ -50,6 +50,29 @@ async function listPendingApprovals(userId, walletId) {
     return { wallet_id: wallet.wallet_id, approvals: rows };
 }
 
+/**
+ * Khoản chi đã bị chủ ví từ chối: thành viên thấy yêu cầu của chính mình, chủ ví thấy tất cả.
+ * Khoản chi bị từ chối không sinh giao dịch nên đây là chỗ duy nhất thành viên biết mình bị từ chối.
+ */
+async function listRejectedApprovals(userId, walletId) {
+    const wallet = await walletService.assertWalletAccess(userId, walletId);
+    const isOwner = Number(wallet.user_id) === Number(userId);
+    const { rows } = await pool.query(
+        `SELECT r.approval_id, r.amount, r.note, r.transaction_date, r.currency, r.created_at,
+                r.reviewed_at, r.requested_by, u.full_name AS requester_name,
+                c.name AS category_name, v.full_name AS reviewer_name
+         FROM expense_approval_requests r
+         JOIN users u ON u.user_id = r.requested_by
+         JOIN categories c ON c.category_id = r.category_id
+         LEFT JOIN users v ON v.user_id = r.reviewed_by
+         WHERE r.wallet_id = $1 AND r.status = 'REJECTED' AND ($2::boolean OR r.requested_by = $3)
+         ORDER BY r.reviewed_at DESC NULLS LAST, r.approval_id DESC
+         LIMIT 100`,
+        [wallet.wallet_id, isOwner, userId]
+    );
+    return { wallet_id: wallet.wallet_id, wallet_name: wallet.name, approvals: rows };
+}
+
 async function review(userId, approvalId, decision) {
     const id = parseId(approvalId);
     if (!id) throw badRequest('ID yêu cầu duyệt không hợp lệ');
@@ -111,4 +134,4 @@ async function review(userId, approvalId, decision) {
     }
 }
 
-module.exports = { list, setApprovalThreshold, listPendingApprovals, review };
+module.exports = { list, setApprovalThreshold, listPendingApprovals, listRejectedApprovals, review };

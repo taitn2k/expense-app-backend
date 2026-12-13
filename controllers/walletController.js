@@ -80,8 +80,12 @@ async function approvals(req, res) {
     res.json(await walletActivityService.listPendingApprovals(req.user.user_id, req.params.id));
 }
 
+async function rejectedApprovals(req, res) {
+    res.json(await walletActivityService.listRejectedApprovals(req.user.user_id, req.params.id));
+}
+
 async function reviewApproval(req, res) {
     res.json(await walletActivityService.review(req.user.user_id, req.params.approvalId, req.body.decision));
 }
 
-module.exports = { index, store, show, update, destroy, destroyWithHistory, transfer, transfers, ledger, members, addMember, removeMember, reconcile, activity, setApprovalThreshold, approvals, reviewApproval };
+module.exports = { index, store, show, update, destroy, destroyWithHistory, transfer, transfers, ledger, members, addMember, removeMember, reconcile, activity, setApprovalThreshold, approvals, rejectedApprovals, reviewApproval };
