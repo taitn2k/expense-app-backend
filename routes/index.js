@@ -15,5 +15,6 @@ router.use('/exports', require('./exports'));
 router.use('/backup', require('./backup'));
 router.use('/sync', require('./sync'));
 router.use('/currencies', require('./currencies'));
+router.use('/feedback', require('./feedback'));
 
 module.exports = router;

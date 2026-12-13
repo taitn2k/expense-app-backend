@@ -352,3 +352,25 @@ CREATE INDEX IF NOT EXISTS idx_transactions_user_id ON transactions (user_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_transaction_date ON transactions (transaction_date);
 CREATE INDEX IF NOT EXISTS idx_otpcodes_email ON OtpCodes (email);
 CREATE INDEX IF NOT EXISTS idx_otpcodes_email_purpose ON OtpCodes (email, purpose);
+
+-- =====================================================================
+-- PHẦN D: phản hồi người dùng (đánh giá ứng dụng và báo lỗi gửi từ app)
+-- =====================================================================
+
+-- Phản hồi người dùng: user_id để NULL khi tài khoản bị xoá nhưng email và nội dung vẫn giữ lại
+-- để chủ dự án đọc được phản hồi cũ.
+CREATE TABLE IF NOT EXISTS feedback (
+    feedback_id BIGSERIAL PRIMARY KEY,
+    user_id INT REFERENCES users(user_id) ON DELETE SET NULL,
+    email VARCHAR(120),
+    type VARCHAR(20) NOT NULL CHECK (type IN ('RATING', 'BUG', 'OTHER')),
+    rating INT CHECK (rating IS NULL OR (rating BETWEEN 1 AND 5)),
+    title VARCHAR(120),
+    content TEXT NOT NULL,
+    app_version VARCHAR(40),
+    device_info VARCHAR(160),
+    status VARCHAR(20) NOT NULL DEFAULT 'NEW' CHECK (status IN ('NEW', 'READ', 'DONE')),
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON feedback (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_feedback_user_id ON feedback (user_id);
