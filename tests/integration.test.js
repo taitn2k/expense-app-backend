@@ -6,7 +6,7 @@ const request = require('supertest');
 const createApp = require('../app');
 const pool = require('../db');
 const dates = require('../utils/dates');
-const { tokenFor } = require('./helpers');
+const { tokenFor, setOtp } = require('./helpers');
 
 const app = createApp();
 const EMAIL = `itest.${Date.now()}@example.com`;
@@ -70,15 +70,26 @@ describe('Đăng ký - OTP - đăng nhập', () => {
         expect(register.status).toBe(201);
         expect(register.body.channel).toBe('dev');
 
-        const otp = await pool.query(
-            "SELECT code FROM OtpCodes WHERE email = $1 AND purpose = 'REGISTER' ORDER BY otp_id DESC LIMIT 1",
+        // DB chỉ giữ HMAC của mã, không giữ mã thô.
+        const stored = await pool.query(
+            "SELECT code_hash FROM OtpCodes WHERE email = $1 AND purpose = 'REGISTER' ORDER BY otp_id DESC LIMIT 1",
             [EMAIL]
         );
-        expect(otp.rows).toHaveLength(1);
+        expect(stored.rows).toHaveLength(1);
+        expect(stored.rows[0].code_hash).toMatch(/^[0-9a-f]{64}$/);
+
+        // Đặt mã đã biết (ghi hash của nó) rồi đi tiếp luồng xác nhận qua API thật.
+        const code = await setOtp(EMAIL, 'REGISTER');
+
+        // Sai mã vẫn phải bị từ chối sau khi chuyển sang lưu hash.
+        const wrong = await request(app)
+            .post('/api/auth/verify-register')
+            .send({ email: EMAIL, code: '000000' });
+        expect(wrong.status).toBe(400);
 
         const verify = await request(app)
             .post('/api/auth/verify-register')
-            .send({ email: EMAIL, code: otp.rows[0].code });
+            .send({ email: EMAIL, code });
         expect(verify.status).toBe(200);
     });
 
@@ -125,15 +136,11 @@ describe('Đăng ký - OTP - đăng nhập', () => {
         const forgot = await request(app).post('/api/auth/forgot-password').send({ email: EMAIL });
         expect(forgot.status).toBe(200);
 
-        const otp = await pool.query(
-            "SELECT code FROM OtpCodes WHERE email = $1 AND purpose = 'RESET_PASSWORD' ORDER BY otp_id DESC LIMIT 1",
-            [EMAIL]
-        );
-        expect(otp.rows).toHaveLength(1);
+        const code = await setOtp(EMAIL, 'RESET_PASSWORD');
 
         const reset = await request(app)
             .post('/api/auth/reset-password')
-            .send({ email: EMAIL, code: otp.rows[0].code, new_password: PASSWORD });
+            .send({ email: EMAIL, code, new_password: PASSWORD });
         expect(reset.status).toBe(200);
 
         const login = await request(app).post('/api/auth/login').send({ email: EMAIL, password: PASSWORD });
@@ -660,11 +667,8 @@ describe('Khoản chi bị từ chối hiện cho thành viên', () => {
             .send({ email: memberEmail, password: PASSWORD, full_name: memberName })
             .expect(201);
 
-        const otp = await pool.query(
-            "SELECT code FROM OtpCodes WHERE email = $1 AND purpose = 'REGISTER' ORDER BY otp_id DESC LIMIT 1",
-            [memberEmail]
-        );
-        await request(app).post('/api/auth/verify-register').send({ email: memberEmail, code: otp.rows[0].code }).expect(200);
+        const memberCode = await setOtp(memberEmail, 'REGISTER');
+        await request(app).post('/api/auth/verify-register').send({ email: memberEmail, code: memberCode }).expect(200);
 
         const memberLogin = await request(app).post('/api/auth/login').send({ email: memberEmail, password: PASSWORD });
         expect(memberLogin.status).toBe(200);

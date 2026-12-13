@@ -17,7 +17,11 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS OtpCodes (
     otp_id SERIAL PRIMARY KEY,
     email VARCHAR(120) NOT NULL,
-    code VARCHAR(6) NOT NULL,
+    -- Chỉ lưu HMAC-SHA256 của mã (kèm pepper trong config), không lưu mã thô: đọc được bảng này
+    -- cũng không chiếm được tài khoản.
+    code_hash VARCHAR(64),
+    -- Cột cũ giữ lại nhưng không dùng nữa, xem chú thích ở phần ALTER bên dưới.
+    code VARCHAR(6) DEFAULT '',
     expires_at TIMESTAMP NOT NULL,
     used BOOLEAN DEFAULT FALSE,
     attempts INT NOT NULL DEFAULT 0,
@@ -346,6 +350,13 @@ CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user ON refresh_tokens (user_id);
 ALTER TABLE OtpCodes ADD COLUMN IF NOT EXISTS attempts INT NOT NULL DEFAULT 0;
 -- Mục đích của mã OTP: REGISTER (đăng ký) hoặc RESET_PASSWORD (quên mật khẩu)
 ALTER TABLE OtpCodes ADD COLUMN IF NOT EXISTS purpose VARCHAR(20) NOT NULL DEFAULT 'REGISTER';
+-- OTP chuyển từ lưu mã thô sang lưu hash (bổ sung cho database đã tạo trước đó)
+ALTER TABLE OtpCodes ADD COLUMN IF NOT EXISTS code_hash VARCHAR(64);
+-- Cột mã thô nay không dùng nữa: bỏ NOT NULL và cho mặc định rỗng để bản backend CŨ đang chạy trên
+-- hosting vẫn ghi được nếu migration chạy trước khi deploy bản mới (không làm hỏng chức năng đăng ký).
+-- Sau khi bản mới đã chạy ổn định, có thể xoá hẳn cột bằng:  ALTER TABLE OtpCodes DROP COLUMN code;
+ALTER TABLE OtpCodes ALTER COLUMN code DROP NOT NULL;
+ALTER TABLE OtpCodes ALTER COLUMN code SET DEFAULT '';
 
 -- Index cho các truy vấn nóng của ứng dụng
 CREATE INDEX IF NOT EXISTS idx_transactions_user_id ON transactions (user_id);

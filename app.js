@@ -6,7 +6,6 @@ const config = require('./config');
 const routes = require('./routes');
 const { apiLimiter } = require('./middlewares/rateLimit');
 const { notFoundHandler, errorHandler } = require('./middlewares/error');
-const { buildSwaggerSpec } = require('./config/swagger');
 
 /**
  * Tạo Express app (không listen) để vừa chạy server vừa dùng trong test supertest.
@@ -37,7 +36,12 @@ function createApp() {
         });
     });
 
-    app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(buildSwaggerSpec()));
+    // Trang /api-docs chỉ mở ngoài production (hoặc khi bật rõ bằng SWAGGER_ENABLED=true):
+    // ở production nó liệt kê miễn phí toàn bộ endpoint cho người lạ.
+    if (config.swagger.enabled) {
+        const { buildSwaggerSpec } = require('./config/swagger');
+        app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(buildSwaggerSpec()));
+    }
     app.use('/api', routes);
 
     app.use(notFoundHandler);

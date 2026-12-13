@@ -9,6 +9,21 @@ function generateOtp() {
 }
 
 /**
+ * Hash của mã OTP để lưu vào DB. Dùng HMAC kèm pepper trong config chứ không phải SHA-256 trần:
+ * không gian mã chỉ 10^6 nên hash trần bị brute-force trong vài giây, còn thiếu pepper thì không.
+ */
+function hashOtp(code) {
+    return crypto.createHmac('sha256', config.otp.pepper).update(String(code).trim()).digest('hex');
+}
+
+/** So sánh hash theo thời gian hằng định để không lộ thông tin qua thời gian phản hồi. */
+function sameHash(left, right) {
+    const a = Buffer.from(String(left || ''), 'utf8');
+    const b = Buffer.from(String(right || ''), 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/**
  * Tạo và gửi OTP cho một mục đích (REGISTER hoặc RESET_PASSWORD).
  * Có chống spam: chỉ cho yêu cầu mã mới sau OTP_RESEND_COOLDOWN_SECONDS giây.
  * @returns {Promise<{channel: 'dev'|'email'}>}
@@ -31,9 +46,9 @@ async function issueOtp({ email, fullName, purpose = 'REGISTER' }) {
 
     await pool.query('UPDATE OtpCodes SET used = TRUE WHERE email = $1 AND purpose = $2 AND used = FALSE', [email, purpose]);
     await pool.query(
-        `INSERT INTO OtpCodes (email, code, expires_at, purpose)
+        `INSERT INTO OtpCodes (email, code_hash, expires_at, purpose)
          VALUES ($1, $2, NOW() + ($3::int * INTERVAL '1 minute'), $4)`,
-        [email, code, config.otp.ttlMinutes, purpose]
+        [email, hashOtp(code), config.otp.ttlMinutes, purpose]
     );
 
     try {
@@ -51,7 +66,7 @@ async function issueOtp({ email, fullName, purpose = 'REGISTER' }) {
  */
 async function verifyOtp({ email, code, purpose = 'REGISTER' }) {
     const { rows } = await pool.query(
-        `SELECT otp_id, code, attempts FROM OtpCodes
+        `SELECT otp_id, code_hash, attempts FROM OtpCodes
          WHERE email = $1 AND purpose = $2 AND used = FALSE AND expires_at > NOW()
          ORDER BY otp_id DESC
          LIMIT 1`,
@@ -69,7 +84,7 @@ async function verifyOtp({ email, code, purpose = 'REGISTER' }) {
         throw tooMany('Bạn đã nhập sai quá nhiều lần, vui lòng yêu cầu mã OTP mới');
     }
 
-    if (otp.code !== String(code).trim()) {
+    if (!sameHash(otp.code_hash, hashOtp(code))) {
         const failed = await pool.query(
             'UPDATE OtpCodes SET attempts = attempts + 1 WHERE otp_id = $1 RETURNING attempts',
             [otp.otp_id]
@@ -84,4 +99,4 @@ async function verifyOtp({ email, code, purpose = 'REGISTER' }) {
     return true;
 }
 
-module.exports = { issueOtp, verifyOtp, generateOtp, ApiError };
+module.exports = { issueOtp, verifyOtp, generateOtp, hashOtp, ApiError };

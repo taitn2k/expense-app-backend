@@ -12,7 +12,7 @@ router.post('/register', authLimiter, validate({
     body: {
         email,
         full_name: [R.required('Họ tên'), R.minLength('Họ tên', 2), R.maxLength('Họ tên', 120)],
-        password: [R.required('Mật khẩu'), R.minLength('Mật khẩu', 4), R.maxLength('Mật khẩu', 100)]
+        password: [R.required('Mật khẩu'), R.minLength('Mật khẩu', 8), R.maxLength('Mật khẩu', 100)]
     }
 }), asyncHandler(controller.register));
 
@@ -44,7 +44,7 @@ router.post('/reset-password', authLimiter, validate({
     body: {
         email,
         code: [R.required('Mã OTP')],
-        new_password: [R.required('Mật khẩu mới'), R.minLength('Mật khẩu mới', 4), R.maxLength('Mật khẩu mới', 100)]
+        new_password: [R.required('Mật khẩu mới'), R.minLength('Mật khẩu mới', 8), R.maxLength('Mật khẩu mới', 100)]
     }
 }), asyncHandler(controller.resetPassword));
 
@@ -52,7 +52,7 @@ router.post('/reset-password', authLimiter, validate({
 router.post('/change-password', authMiddleware, validate({
     body: {
         current_password: [R.required('Mật khẩu hiện tại')],
-        new_password: [R.required('Mật khẩu mới'), R.minLength('Mật khẩu mới', 4), R.maxLength('Mật khẩu mới', 100)]
+        new_password: [R.required('Mật khẩu mới'), R.minLength('Mật khẩu mới', 8), R.maxLength('Mật khẩu mới', 100)]
     }
 }), asyncHandler(controller.changePassword));
 

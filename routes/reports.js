@@ -3,10 +3,15 @@ const controller = require('../controllers/reportController');
 const asyncHandler = require('../utils/asyncHandler');
 const { validate, RULES: R } = require('../middlewares/validate');
 const { authMiddleware } = require('../middlewares/auth');
+const { reportLimiter } = require('../middlewares/rateLimit');
+const { cached } = require('../middlewares/cache');
 
 const PERIODS = ['WEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY'];
 
 router.use(authMiddleware);
+// Báo cáo là nhóm endpoint tính toán nặng nhất: hạn mức theo tài khoản + cache ngắn hạn.
+router.use(reportLimiter);
+router.use(cached());
 
 const dateQuery = {
     from: [R.date('Từ ngày')],

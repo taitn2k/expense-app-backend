@@ -3,6 +3,7 @@ const config = require('../config');
 const pool = require('../db');
 const { unauthorized, forbidden } = require('../utils/errors');
 const { parseId } = require('../utils/ids');
+const { invalidateUser } = require('./cache');
 
 /** Đọc token truy cập từ header Authorization: Bearer <token>. */
 function extractToken(req) {
@@ -38,6 +39,9 @@ async function authMiddleware(req, res, next) {
             return next(unauthorized('Tài khoản không còn tồn tại, vui lòng đăng nhập lại'));
         }
         req.user = { user_id: rows[0].user_id, email: rows[0].email, role: rows[0].role };
+        // Thao tác ghi xong thì báo cáo đã cache của CHÍNH người này phải bỏ đi, nếu không họ vừa
+        // thêm giao dịch đã thấy số liệu cũ. Đặt ở đây vì mọi route ghi đều đi qua authMiddleware.
+        if (req.method !== 'GET' && req.method !== 'HEAD') invalidateUser(req.user.user_id);
         return next();
     } catch (err) {
         return next(err);

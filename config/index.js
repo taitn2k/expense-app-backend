@@ -29,14 +29,59 @@ function readKeepAliveUrl() {
     return render === '' ? '' : `${render}/health`;
 }
 
+/**
+ * Trang /api-docs chỉ mở ngoài production, trừ khi bật rõ bằng SWAGGER_ENABLED=true: ở production
+ * nó liệt kê miễn phí toàn bộ endpoint cho người lạ. Tách thành hàm thuần để test được, vì giá trị
+ * thật được đọc từ biến môi trường ngay lúc nạp module.
+ */
+function isSwaggerEnabled(raw, production) {
+    return String(raw || '').toLowerCase() === 'true' || !production;
+}
+
+/** Các giá trị mẫu/ngắn từng được dùng thật, phải bị từ chối ở production. */
+const WEAK_JWT_SECRETS = new Set([
+    'nt118_secret_key',
+    'doi_thanh_chuoi_bi_mat_ngau_nhien',
+    'secret',
+    'jwt_secret',
+    'changeme',
+    'mat_khau_cua_ban'
+]);
+
+/**
+ * Ở production, từ chối khởi động khi khoá ký JWT yếu hoặc thiếu.
+ * Lý do: chữ ký JWT là thứ duy nhất chứng minh danh tính, mà user_id chỉ là số tăng dần. Secret
+ * đoán được nghĩa là ai cũng ký được token cho mọi user_id để đọc/sửa/xoá dữ liệu tài chính.
+ * Cố tình ném lỗi (service không chạy) thay vì chỉ cảnh báo: chạy tiếp với secret yếu còn tệ hơn.
+ */
+function assertStrongSecret(rawSecret, { production = isProduction } = {}) {
+    if (!production) return;
+
+    const value = String(rawSecret || '').trim();
+    if (value === '') {
+        throw new Error('Thiếu JWT_SECRET ở production: đặt một chuỗi ngẫu nhiên >= 32 ký tự trong Environment của hosting');
+    }
+    if (value.length < 32) {
+        throw new Error('JWT_SECRET ở production quá ngắn (cần >= 32 ký tự): tạo bằng `node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'hex\'))"`');
+    }
+    if (WEAK_JWT_SECRETS.has(value.toLowerCase())) {
+        throw new Error('JWT_SECRET ở production đang là giá trị mẫu, hãy đổi thành chuỗi ngẫu nhiên >= 32 ký tự');
+    }
+}
+
+const jwtSecret = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
+
 if (!process.env.JWT_SECRET && !isTest) {
     console.warn('CẢNH BÁO: chưa cấu hình JWT_SECRET trong .env, đang dùng secret ngẫu nhiên cho phiên chạy này');
 }
+assertStrongSecret(process.env.JWT_SECRET, { production: isProduction });
 
 const smtpUser = process.env.SMTP_USER || '';
 const smtpPass = process.env.SMTP_PASS || '';
 
 module.exports = {
+    assertStrongSecret,
+    isSwaggerEnabled,
     isTest,
     env: process.env.NODE_ENV || 'development',
     port: Number(process.env.PORT || 3000),
@@ -44,14 +89,17 @@ module.exports = {
     trustProxy: readTrustProxy(process.env.TRUST_PROXY, isProduction ? 1 : false),
 
     // Ký JWT: token truy cập ngắn hạn + refresh token dài hạn (bảng refresh_tokens)
-    jwtSecret: process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex'),
+    jwtSecret,
     accessTokenTtl: process.env.ACCESS_TOKEN_TTL || '30m',
     refreshTokenDays: Number(process.env.REFRESH_TOKEN_DAYS || 30),
 
     otp: {
         ttlMinutes: 5,
         maxAttempts: 5,
-        resendCooldownSeconds: 60
+        resendCooldownSeconds: 60,
+        // "Hạt tiêu" cho hash OTP: DB chỉ lưu HMAC-SHA256(mã, pepper). Mã chỉ có 6 chữ số nên
+        // hash trần bị brute-force trong vài giây; có pepper thì đọc DB cũng không dò ra mã.
+        pepper: process.env.OTP_PEPPER || jwtSecret
     },
 
     smtp: { user: smtpUser, pass: smtpPass },
@@ -63,7 +111,37 @@ module.exports = {
         enabled: !isTest,
         windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),
         max: Number(process.env.RATE_LIMIT_MAX || 300),
-        authMax: Number(process.env.RATE_LIMIT_AUTH_MAX || 30)
+        authMax: Number(process.env.RATE_LIMIT_AUTH_MAX || 30),
+        // Hạn mức cho endpoint nặng, tính theo TÀI KHOẢN chứ không theo IP (xem buildUserLimiter)
+        reportMax: Number(process.env.REPORT_RATE_MAX || 60),
+        exportMax: Number(process.env.EXPORT_RATE_MAX || 20),
+        // Cache báo cáo theo tài khoản, đơn vị ms (0 = tắt)
+        reportCacheTtlMs: (process.env.REPORT_CACHE_TTL_MS === undefined || process.env.REPORT_CACHE_TTL_MS === '')
+            ? 60000
+            : Number(process.env.REPORT_CACHE_TTL_MS)
+    },
+
+    // Trần tài nguyên của pool PostgreSQL, xem db.js
+    db: {
+        poolMax: Number(process.env.DB_POOL_MAX || 10),
+        idleTimeoutMs: Number(process.env.DB_IDLE_TIMEOUT_MS || 30000),
+        connectionTimeoutMs: Number(process.env.DB_CONNECTION_TIMEOUT_MS || 5000),
+        statementTimeoutMs: Number(process.env.DB_STATEMENT_TIMEOUT_MS || 30000),
+        sslRejectUnauthorized: String(process.env.DB_SSL_REJECT_UNAUTHORIZED || '').toLowerCase() === 'true'
+    },
+
+    // Chống giữ kết nối vô hạn (slowloris): xem server.js
+    server: {
+        headersTimeoutMs: Number(process.env.SERVER_HEADERS_TIMEOUT_MS || 66000),
+        keepAliveTimeoutMs: Number(process.env.SERVER_KEEP_ALIVE_TIMEOUT_MS || 65000),
+        requestTimeoutMs: Number(process.env.SERVER_REQUEST_TIMEOUT_MS || 120000),
+        maxConnections: Number(process.env.SERVER_MAX_CONNECTIONS || 256)
+    },
+
+    // Trang /api-docs chỉ mở ngoài production (hoặc khi bật rõ bằng SWAGGER_ENABLED=true),
+    // vì ở production nó liệt kê miễn phí toàn bộ endpoint cho người lạ.
+    swagger: {
+        enabled: isSwaggerEnabled(process.env.SWAGGER_ENABLED, isProduction)
     },
 
     defaultCurrency: process.env.BASE_CURRENCY || 'VND',

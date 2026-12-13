@@ -88,7 +88,15 @@ describe('Kiểm tra dữ liệu vào', () => {
             .post('/api/auth/register')
             .send({ email: 'hop.le@example.com', password: '12', full_name: 'Nguyễn Văn A' });
         expect(res.status).toBe(400);
-        expect(res.body.message).toBe('Mật khẩu phải có ít nhất 4 ký tự');
+        expect(res.body.message).toBe('Mật khẩu phải có ít nhất 8 ký tự');
+    });
+
+    test('mật khẩu 6 ký tự vẫn chưa đủ vì ngưỡng mới là 8', async () => {
+        const res = await request(app)
+            .post('/api/auth/register')
+            .send({ email: 'hop.le2@example.com', password: '123456', full_name: 'Nguyễn Văn B' });
+        expect(res.status).toBe(400);
+        expect(res.body.message).toBe('Mật khẩu phải có ít nhất 8 ký tự');
     });
 
     test('quên mật khẩu yêu cầu email hợp lệ', async () => {
