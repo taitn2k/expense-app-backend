@@ -24,6 +24,8 @@ function mapWallet(row) {
         is_archived: row.is_archived,
         note: row.note,
         member_count: Number(row.member_count || 0),
+        // Số khoản chi đang chờ chủ ví duyệt: huy hiệu trên thẻ ví ở app đọc số này.
+        pending_approvals: Number(row.pending_approvals || 0),
         my_role: row.my_role || (row.user_id ? 'OWNER' : 'MEMBER'),
         balance_in_base: row.rate_to_vnd ? Number((Number(row.balance) * Number(row.rate_to_vnd)).toFixed(2)) : Number(row.balance || 0),
         created_at: row.created_at
@@ -80,6 +82,10 @@ async function listWallets(userId, query = {}) {
         `SELECT w.*,
                 COALESCE((SELECT role FROM wallet_members m WHERE m.wallet_id = w.wallet_id AND m.user_id = $1), 'MEMBER') AS my_role,
                 (SELECT COUNT(*)::int FROM wallet_members m WHERE m.wallet_id = w.wallet_id) AS member_count,
+                -- Chỉ chủ ví mới duyệt được khoản chi nên thành viên luôn thấy 0.
+                (SELECT COUNT(*)::int FROM expense_approval_requests r
+                  WHERE r.wallet_id = w.wallet_id AND r.status = 'PENDING'
+                    AND w.user_id = $1) AS pending_approvals,
                 c.rate_to_vnd
          FROM wallets w
          LEFT JOIN currencies c ON c.code = w.currency
