@@ -13,8 +13,11 @@ const {
 function buildFilters(userId, query = {}, { from, to } = {}) {
     const params = [userId];
     const conditions = [TRANSACTION_SCOPE, 't.deleted_at IS NULL'];
-    const rangeFrom = from || query.from || startOfMonth(todayInVietnam());
-    const rangeTo = to || query.to || todayInVietnam();
+    // month=YYYY-MM (app gửi khi chọn tháng ở màn hình báo cáo): lấy trọn tháng đó. Trước đây tham
+    // số này bị bỏ qua nên chọn tháng nào cũng ra dữ liệu từ đầu tháng hiện tại tới hôm nay.
+    const month = /^\d{4}-\d{2}$/.test(String(query.month || '').trim()) ? monthRange(String(query.month).trim()) : null;
+    const rangeFrom = from || query.from || (month ? month.start : startOfMonth(todayInVietnam()));
+    const rangeTo = to || query.to || (month ? month.end : todayInVietnam());
 
     params.push(rangeFrom, rangeTo);
     conditions.push(`t.transaction_date BETWEEN $${params.length - 1} AND $${params.length}`);
