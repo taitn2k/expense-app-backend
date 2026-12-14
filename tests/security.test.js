@@ -55,6 +55,47 @@ describe('Swagger UI gọi đúng host đang phục vụ trang', () => {
     });
 });
 
+/**
+ * Bản đầu chỉ khai method/path/summary nên Swagger UI hiện "No parameters" ở mọi endpoint POST/PUT:
+ * không có ô nhập nên không bấm Execute được. Mọi endpoint có dữ liệu vào phải khai requestBody, và
+ * mọi {placeholder} trong path phải có tham số để Swagger hiện ô nhập.
+ */
+describe('Swagger UI có ô nhập cho mọi endpoint có dữ liệu vào', () => {
+    const spec = buildSwaggerSpec();
+    const operations = [];
+    Object.keys(spec.paths).forEach((path) => {
+        Object.keys(spec.paths[path]).forEach((method) => {
+            operations.push({ method, path, op: spec.paths[path][method] });
+        });
+    });
+
+    test('mọi endpoint POST/PUT đều khai requestBody', () => {
+        const missing = operations
+            .filter((o) => o.method === 'post' || o.method === 'put')
+            .filter((o) => !o.op.requestBody)
+            .map((o) => `${o.method} ${o.path}`);
+        expect(missing).toEqual([]);
+    });
+
+    test('requestBody của đăng nhập yêu cầu đúng email và mật khẩu', () => {
+        const schema = spec.paths['/api/auth/login'].post.requestBody.content['application/json'].schema;
+        expect(schema.required).toEqual(expect.arrayContaining(['email', 'password']));
+    });
+
+    test('mọi {placeholder} trong path đều có tham số đường dẫn tương ứng', () => {
+        operations.forEach((o) => {
+            const names = (o.path.match(/\{[^}]+\}/g) || []).map((raw) => raw.slice(1, -1));
+            const declared = (o.op.parameters || []).filter((x) => x.in === 'path').map((x) => x.name);
+            expect(declared.sort()).toEqual(names.sort());
+        });
+    });
+
+    test('endpoint lọc giao dịch có tham số query để thử trên giao diện', () => {
+        const names = spec.paths['/api/transactions'].get.parameters.map((x) => x.name);
+        expect(names).toEqual(expect.arrayContaining(['page', 'limit', 'type', 'q', 'sort', 'order']));
+    });
+});
+
 describe('Trần tài nguyên chống quá tải đã được khai báo', () => {
     test('pool, timeout kết nối và thời gian chạy câu SQL', () => {
         expect(config.db.poolMax).toBeGreaterThan(0);
