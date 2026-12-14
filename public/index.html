@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sổ Thu Chi — Trang quản trị</title>
+<!--
+  Trang quản trị (web-admin) của đồ án Sổ Thu Chi - NT118 Nhóm 20.
+
+  Một file duy nhất, KHÔNG dùng CDN hay thư viện ngoài: biểu đồ vẽ bằng SVG thuần nên trang
+  chạy được cả khi máy demo không có Internet - đúng yêu cầu "tái lập được" của đồ án.
+  Dùng đúng REST API sẵn có của backend (không có endpoint riêng cho admin):
+    POST /api/auth/login            -> { token, user }
+    GET  /api/stats/dashboard       -> số liệu tổng quan + cảnh báo ngân sách
+    GET  /api/reports/monthly       -> chuỗi thu/chi theo tháng
+    GET  /api/transactions          -> danh sách + lọc + phân trang
+    POST/PUT/DELETE /api/transactions/:id
+    GET/POST/PUT/DELETE /api/categories
+    GET/POST/PUT/DELETE /api/wallets
+-->
+<style>
+    :root {
+        --bg: #0B1220;
+        --card: #161F28;
+        --card2: #1B2632;
+        --line: #232F3E;
+        --text: #F3F4F6;
+        --muted: #9CA3AF;
+        --mint: #34D399;
+        --blue: #3B82F6;
+        --amber: #F59E0B;
+        --red: #EF4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.5 "Segoe UI", Roboto, Arial, sans-serif;
+    }
+    h1, h2, h3 { margin: 0 0 12px; font-weight: 600; }
+    h1 { font-size: 20px; }
+    h2 { font-size: 16px; }
+    h3 { font-size: 14px; color: var(--muted); font-weight: 500; }
+    a { color: var(--blue); }
+    .muted { color: var(--muted); }
+    .hidden { display: none !important; }
+
+    /* ---------- Đăng nhập ---------- */
+    #loginView { display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 24px; }
+    .login-box { width: 100%; max-width: 380px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 28px; }
+    .login-box .brand { font-size: 22px; font-weight: 700; letter-spacing: .01em; }
+    .login-box .sub { color: var(--muted); font-size: 13px; margin: 4px 0 22px; }
+
+    /* ---------- Khung chung ---------- */
+    header.top {
+        display: flex; align-items: center; gap: 16px;
+        padding: 14px 22px; background: var(--card); border-bottom: 1px solid var(--line);
+        position: sticky; top: 0; z-index: 20;
+    }
+    header.top .brand { font-size: 16px; font-weight: 700; }
+    header.top .who { margin-left: auto; color: var(--muted); font-size: 13px; }
+    .tabs { display: flex; gap: 6px; padding: 14px 22px 0; flex-wrap: wrap; }
+    .tab {
+        padding: 9px 16px; border-radius: 10px; border: 1px solid var(--line);
+        background: transparent; color: var(--muted); cursor: pointer; font-size: 13px;
+    }
+    .tab.active { background: var(--card2); color: var(--text); border-color: #2F3D4F; }
+    main { padding: 18px 22px 60px; max-width: 1180px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+    .row { display: flex; gap: 14px; flex-wrap: wrap; }
+    .row > * { flex: 1 1 220px; }
+
+    /* ---------- Chỉ số ---------- */
+    .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+    .kpi .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+    .kpi .value { font-size: 22px; font-weight: 700; margin-top: 6px; }
+    .kpi .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
+    .kpi.mint .value { color: var(--mint); }
+    .kpi.red .value { color: var(--red); }
+    .kpi.blue .value { color: var(--blue); }
+
+    /* ---------- Bảng ---------- */
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+    tbody tr:hover { background: #1A2431; }
+    td.num, th.num { text-align: right; white-space: nowrap; }
+    .amount-in { color: var(--mint); font-weight: 600; }
+    .amount-out { color: var(--red); font-weight: 600; }
+    .tag { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line); color: var(--muted); }
+    .tag.in { color: var(--mint); border-color: #2A4B3E; }
+    .tag.out { color: var(--red); border-color: #4B2A2E; }
+    .tag.warn { color: var(--amber); border-color: #4B3D24; }
+
+    /* ---------- Nhập liệu ---------- */
+    input, select, textarea {
+        width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+        background: #101822; color: var(--text); font: inherit;
+    }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: var(--blue); }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 0 0 5px; }
+    .field { margin-bottom: 12px; }
+    button {
+        padding: 10px 16px; border-radius: 10px; border: 1px solid var(--line);
+        background: var(--card2); color: var(--text); cursor: pointer; font: inherit;
+    }
+    button:hover { border-color: #3A4A5E; }
+    button.primary { background: var(--mint); border-color: var(--mint); color: #06251B; font-weight: 600; }
+    button.danger { color: var(--red); border-color: #4B2A2E; }
+    button.small { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
+    .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 14px; }
+    .toolbar .field { margin: 0; min-width: 150px; }
+    .toolbar .field.grow { flex: 1 1 220px; }
+
+    /* ---------- Biểu đồ ---------- */
+    .charts { display: flex; gap: 16px; flex-wrap: wrap; }
+    .charts > .card { flex: 1 1 380px; margin-bottom: 0; }
+    .legend { display: flex; flex-direction: column; gap: 7px; font-size: 13px; }
+    .legend .item { display: flex; align-items: center; gap: 9px; }
+    .legend .dot { width: 11px; height: 11px; border-radius: 3px; flex: 0 0 auto; }
+    .legend .val { margin-left: auto; color: var(--muted); }
+
+    /* ---------- Thông báo ---------- */
+    #toast {
+        position: fixed; right: 20px; bottom: 20px; z-index: 60;
+        display: flex; flex-direction: column; gap: 8px; align-items: flex-end;
+    }
+    .toast {
+        background: var(--card2); border: 1px solid var(--line); border-left: 3px solid var(--blue);
+        padding: 11px 15px; border-radius: 10px; max-width: 380px; box-shadow: 0 8px 24px rgba(0,0,0,.4);
+    }
+    .toast.err { border-left-color: var(--red); }
+    .toast.ok { border-left-color: var(--mint); }
+
+    /* ---------- Hộp thoại ---------- */
+    #modal { position: fixed; inset: 0; background: rgba(4,8,14,.72); z-index: 50; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    #modal .box { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; width: 100%; max-width: 440px; max-height: 90vh; overflow: auto; }
+    #modal .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
+    .empty { color: var(--muted); text-align: center; padding: 26px 0; }
+</style>
+</head>
+<body>
+
+<!-- ================= ĐĂNG NHẬP ================= -->
+<div id="loginView">
+    <div class="login-box">
+        <div class="brand">Sổ Thu Chi</div>
+        <div class="sub">Trang quản trị — Nhóm 20 — NT118</div>
+        <div class="field">
+            <label for="lgEmail">Email</label>
+            <input id="lgEmail" type="email" placeholder="email@example.com" autocomplete="username">
+        </div>
+        <div class="field">
+            <label for="lgPassword">Mật khẩu</label>
+            <input id="lgPassword" type="password" placeholder="Mật khẩu" autocomplete="current-password">
+        </div>
+        <button class="primary" id="lgSubmit" style="width:100%">Đăng nhập</button>
+        <p class="muted" style="font-size:12px;margin:14px 0 0">
+            Dùng chính tài khoản của ứng dụng Android. Dữ liệu hiển thị theo tài khoản đăng nhập.
+        </p>
+    </div>
+</div>
+
+<!-- ================= TRANG QUẢN TRỊ ================= -->
+<div id="appView" class="hidden">
+    <header class="top">
+        <span class="brand">Sổ Thu Chi · Quản trị</span>
+        <span class="who" id="whoami"></span>
+        <button class="small" id="btnLogout">Đăng xuất</button>
+    </header>
+
+    <div class="tabs">
+        <button class="tab active" data-tab="overview">Tổng quan &amp; thống kê</button>
+        <button class="tab" data-tab="transactions">Giao dịch</button>
+        <button class="tab" data-tab="categories">Danh mục</button>
+        <button class="tab" data-tab="wallets">Ví &amp; tài khoản</button>
+        <button class="tab" data-tab="about">Về đồ án</button>
+    </div>
+
+    <main>
+        <!-- ---------- Tổng quan ---------- -->
+        <section id="panel-overview">
+            <div class="toolbar">
+                <div class="field">
+                    <label for="ovMonth">Kỳ báo cáo</label>
+                    <input id="ovMonth" type="month">
+                </div>
+                <button class="primary" id="ovReload">Tải lại</button>
+                <span class="muted" id="ovStamp" style="margin-left:auto"></span>
+            </div>
+
+            <div class="row" id="ovKpis"></div>
+
+            <div class="charts" style="margin-top:16px">
+                <div class="card">
+                    <h2>Chi tiêu theo danh mục</h2>
+                    <div class="row" style="align-items:center">
+                        <div id="ovDonut" style="flex:0 0 200px"></div>
+                        <div class="legend" id="ovDonutLegend" style="flex:1 1 200px"></div>
+                    </div>
+                </div>
+                <div class="card">
+                    <h2>Thu / chi theo tháng</h2>
+                    <div id="ovBars"></div>
+                </div>
+            </div>
+
+            <div class="card" style="margin-top:16px">
+                <h2>Cảnh báo ngân sách</h2>
+                <div id="ovAlerts"></div>
+            </div>
+
+            <div class="card">
+                <h2>Top khoản chi lớn nhất trong kỳ</h2>
+                <div id="ovTop"></div>
+            </div>
+        </section>
+
+        <!-- ---------- Giao dịch ---------- -->
+        <section id="panel-transactions" class="hidden">
+            <div class="card">
+                <div class="toolbar">
+                    <div class="field">
+                        <label for="txType">Loại</label>
+                        <select id="txType">
+                            <option value="">Tất cả</option>
+                            <option value="INCOME">Thu nhập</option>
+                            <option value="EXPENSE">Chi tiêu</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="txCategory">Danh mục</label>
+                        <select id="txCategory"><option value="">Tất cả danh mục</option></select>
+                    </div>
+                    <div class="field grow">
+                        <label for="txQuery">Tìm kiếm</label>
+                        <input id="txQuery" placeholder="Ghi chú, danh mục, ví, thành viên…">
+                    </div>
+                    <button id="txFilter">Lọc</button>
+                    <button id="txReset">Xoá lọc</button>
+                    <button class="primary" id="txAdd" style="margin-left:auto">+ Thêm giao dịch</button>
+                </div>
+                <div id="txSummary" class="muted" style="margin-bottom:10px"></div>
+                <div id="txTable"></div>
+                <div class="toolbar" style="margin:14px 0 0">
+                    <button class="small" id="txPrev">← Trang trước</button>
+                    <span class="muted" id="txPage"></span>
+                    <button class="small" id="txNext">Trang sau →</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ---------- Danh mục ---------- -->
+        <section id="panel-categories" class="hidden">
+            <div class="card">
+                <div class="toolbar">
+                    <h2 style="margin:0">Danh mục</h2>
+                    <button class="primary" id="catAdd" style="margin-left:auto">+ Thêm danh mục</button>
+                </div>
+                <div id="catTable"></div>
+            </div>
+        </section>
+
+        <!-- ---------- Ví ---------- -->
+        <section id="panel-wallets" class="hidden">
+            <div class="card">
+                <div class="toolbar">
+                    <h2 style="margin:0">Ví &amp; tài khoản</h2>
+                    <button class="primary" id="walAdd" style="margin-left:auto">+ Thêm ví</button>
+                </div>
+                <div id="walTotal" class="muted" style="margin-bottom:10px"></div>
+                <div id="walTable"></div>
+            </div>
+        </section>
+
+        <!-- ---------- Về đồ án ---------- -->
+        <section id="panel-about" class="hidden">
+            <div class="card">
+                <h2>Sổ Thu Chi — Ứng dụng quản lý thu chi cá nhân</h2>
+                <p>Đồ án cuối kỳ môn <b>NT118</b> — Nhóm 20.</p>
+                <h3>Kiến trúc</h3>
+                <p>Ứng dụng Android (Java) → REST API (Node.js/Express, JWT) → PostgreSQL.
+                   Trang quản trị này dùng chính REST API đó, không có endpoint riêng.</p>
+                <h3>Liên kết</h3>
+                <p>
+                    API: <a id="aboutApi" href="/health" target="_blank" rel="noopener"></a><br>
+                    Tài liệu API (Swagger): <a id="aboutDocs" href="/api-docs" target="_blank" rel="noopener">/api-docs</a>
+                    <span class="muted"> — chỉ mở khi chạy ngoài production hoặc bật <code>SWAGGER_ENABLED=true</code>.</span>
+                </p>
+            </div>
+        </section>
+    </main>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(function () {
+    'use strict';
+
+    // ------------------------------------------------------------------ tiện ích
+    var TOKEN_KEY = 'stc_admin_token';
+    var USER_KEY = 'stc_admin_user';
+
+    var state = {
+        token: localStorage.getItem(TOKEN_KEY) || '',
+        user: JSON.parse(localStorage.getItem(USER_KEY) || 'null'),
+        month: '',
+        tab: 'overview',
+        tx: { page: 1, type: '', category_id: '', q: '' },
+        categories: [],
+        wallets: [],
+        lastTx: null
+    };
+
+    function $(id) { return document.getElementById(id); }
+
+    function esc(value) {
+        return String(value === null || value === undefined ? '' : value)
+            .replace(/[&<>"']/g, function (c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+            });
+    }
+
+    var nf = new Intl.NumberFormat('vi-VN');
+    function vnd(n) { return nf.format(Math.round(Number(n) || 0)) + ' ₫'; }
+    function compact(n) {
+        n = Number(n) || 0;
+        var a = Math.abs(n);
+        if (a >= 1e9) return (n / 1e9).toFixed(1).replace('.', ',') + ' tỷ';
+        if (a >= 1e6) return (n / 1e6).toFixed(1).replace('.', ',') + ' tr';
+        if (a >= 1e3) return Math.round(n / 1e3) + ' ng';
+        return String(Math.round(n));
+    }
+    function todayISO() {
+        var d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function currentMonth() { return todayISO().slice(0, 7); }
+    function endOfMonth(ym) {
+        var parts = ym.split('-');
+        var last = new Date(Number(parts[0]), Number(parts[1]), 0);
+        return last.getFullYear() + '-' + String(last.getMonth() + 1).padStart(2, '0') + '-' + String(last.getDate()).padStart(2, '0');
+    }
+    function monthLabel(ym) {
+        var p = String(ym).split('-');
+        return p.length === 2 ? ('Tháng ' + Number(p[1]) + '/' + p[0]) : String(ym);
+    }
+
+    function toast(message, kind) {
+        var el = document.createElement('div');
+        el.className = 'toast ' + (kind || '');
+        el.textContent = message;
+        $('toast').appendChild(el);
+        setTimeout(function () { el.remove(); }, kind === 'err' ? 7000 : 3500);
+    }
+
+    /** Gọi API kèm token; 401 thì đẩy về màn đăng nhập. */
+    function api(method, path, body) {
+        var headers = { 'Content-Type': 'application/json' };
+        if (state.token) headers.Authorization = 'Bearer ' + state.token;
+        return fetch(path, {
+            method: method,
+            headers: headers,
+            body: body === undefined ? undefined : JSON.stringify(body)
+        }).then(function (res) {
+            return res.text().then(function (text) {
+                var data = null;
+                try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
+                if (!res.ok) {
+                    if (res.status === 401) doLogout('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+                    var msg = (data && (data.message || data.error)) || ('Lỗi HTTP ' + res.status);
+                    throw new Error(msg);
+                }
+                return data;
+            });
+        });
+    }
+
+    // ------------------------------------------------------------------ đăng nhập
+    function showLogin() {
+        $('loginView').classList.remove('hidden');
+        $('appView').classList.add('hidden');
+    }
+
+    function showApp() {
+        $('loginView').classList.add('hidden');
+        $('appView').classList.remove('hidden');
+        $('whoami').textContent = state.user ? (state.user.full_name || state.user.email || '') : '';
+        $('aboutApi').textContent = location.origin + '/health';
+        $('aboutApi').href = location.origin + '/health';
+        $('aboutDocs').href = location.origin + '/api-docs';
+        loadCategories();
+        loadWallets();
+        loadOverview();
+        loadTransactions();
+        showTab((location.hash || '').replace('#', ''));
+    }
+
+    function doLogin() {
+        var email = $('lgEmail').value.trim();
+        var password = $('lgPassword').value;
+        if (!email || !password) { toast('Nhập email và mật khẩu', 'err'); return; }
+        $('lgSubmit').disabled = true;
+        api('POST', '/api/auth/login', { email: email, password: password })
+            .then(function (data) {
+                state.token = data.token;
+                state.user = data.user || null;
+                localStorage.setItem(TOKEN_KEY, state.token);
+                localStorage.setItem(USER_KEY, JSON.stringify(state.user));
+                showApp();
+                toast('Xin chào ' + ((state.user && (state.user.full_name || state.user.email)) || ''), 'ok');
+            })
+            .catch(function (err) { toast(err.message, 'err'); })
+            .finally(function () { $('lgSubmit').disabled = false; });
+    }
+
+    function doLogout(message) {
+        state.token = '';
+        state.user = null;
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(USER_KEY);
+        showLogin();
+        if (message) toast(message, 'err');
+    }
+
+    // ------------------------------------------------------------------ tổng quan
+    function loadOverview() {
+        var ym = state.month || currentMonth();
+        state.month = ym;
+        $('ovMonth').value = ym;
+
+        var year = ym.split('-')[0];
+        api('GET', '/api/stats/dashboard?month=' + encodeURIComponent(ym))
+            .then(function (d) {
+                renderKpis(d);
+                renderAlerts(d.budget_alerts || []);
+                renderTop(d.top_expenses || []);
+                $('ovStamp').textContent = 'Kỳ ' + monthLabel(d.month || ym) + ' · cập nhật ' + new Date().toLocaleTimeString('vi-VN');
+                return api('GET', '/api/reports/categories?from=' + ym + '-01&to=' + endOfMonth(ym));
+            })
+            .then(function (cat) {
+                var expense = (cat.expense_by_category || []).filter(function (i) { return Number(i.total_amount) > 0; });
+                renderDonut(expense, cat.total_expense);
+            })
+            .then(function () {
+                return api('GET', '/api/reports/monthly?from=' + year + '-01-01&to=' + endOfMonth(ym));
+            })
+            .then(function (m) { renderBars(m.months || []); })
+            .catch(function (err) { toast(err.message, 'err'); });
+    }
+
+    function renderKpis(d) {
+        var t = d.month_totals || {};
+        var income = Number(t.income) || 0;
+        var expense = Number(t.expense) || 0;
+        var net = Number(t.net) || 0;
+        var cards = [
+            { cls: 'blue', label: 'Tổng tài sản', value: vnd(d.total_balance), hint: (d.wallet_count || 0) + ' ví đang dùng' },
+            { cls: 'mint', label: 'Thu trong kỳ', value: vnd(income), hint: (t.transaction_count || 0) + ' giao dịch' },
+            { cls: 'red', label: 'Chi trong kỳ', value: vnd(expense), hint: 'Chênh lệch ' + vnd(net) },
+            { cls: '', label: 'Tỷ lệ tiết kiệm', value: (Number(d.savings_rate) || 0).toFixed(1).replace('.', ',') + ' %', hint: 'Dự báo cuối tháng ' + vnd((d.projection && d.projection.projected_expense) || 0) }
+        ];
+        $('ovKpis').innerHTML = cards.map(function (c) {
+            return '<div class="kpi ' + c.cls + '">'
+                + '<div class="label">' + esc(c.label) + '</div>'
+                + '<div class="value">' + esc(c.value) + '</div>'
+                + '<div class="hint">' + esc(c.hint) + '</div></div>';
+        }).join('');
+    }
+
+    function renderAlerts(alerts) {
+        if (!alerts.length) {
+            $('ovAlerts').innerHTML = '<div class="empty">Không có ngân sách nào bị cảnh báo trong kỳ này.</div>';
+            return;
+        }
+        var rows = alerts.map(function (a) {
+            var over = String(a.level).toUpperCase() === 'EXCEEDED';
+            return '<tr>'
+                + '<td>' + esc(a.category_name) + ' <span class="tag">' + esc(a.period) + '</span></td>'
+                + '<td class="num">' + esc(vnd(a.spent)) + '</td>'
+                + '<td class="num">' + esc(vnd(a.limit)) + '</td>'
+                + '<td class="num">' + esc((Number(a.percent_used) || 0).toFixed(1).replace('.', ',')) + ' %</td>'
+                + '<td>' + (over ? '<span class="tag out">Đã vượt</span>' : '<span class="tag warn">Sắp vượt</span>')
+                + ' <span class="muted">' + esc(a.message || '') + '</span></td>'
+                + '</tr>';
+        }).join('');
+        $('ovAlerts').innerHTML = '<table><thead><tr><th>Danh mục</th><th class="num">Đã chi</th><th class="num">Hạn mức</th>'
+            + '<th class="num">Đã dùng</th><th>Mức cảnh báo</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    }
+
+    function renderTop(items) {
+        if (!items.length) { $('ovTop').innerHTML = '<div class="empty">Chưa có khoản chi nào trong kỳ.</div>'; return; }
+        var rows = items.map(function (i) {
+            return '<tr><td>' + esc(i.category_name || i.name || '') + '</td>'
+                + '<td class="num amount-out">' + esc(vnd(i.total_amount || i.amount)) + '</td>'
+                + '<td class="num muted">' + esc((Number(i.share_percent) || 0).toFixed(2).replace('.', ',')) + ' %</td></tr>';
+        }).join('');
+        $('ovTop').innerHTML = '<table><thead><tr><th>Danh mục</th><th class="num">Số tiền</th><th class="num">Tỷ trọng</th></tr></thead>'
+            + '<tbody>' + rows + '</tbody></table>';
+    }
+
+    var PALETTE = ['#34D399', '#3B82F6', '#F59E0B', '#EF4444', '#A78BFA', '#14B8A6', '#F472B6', '#94A3B8'];
+
+    /** Biểu đồ tròn (donut) vẽ bằng SVG thuần, không cần thư viện. */
+    function renderDonut(items, totalText) {
+        var total = items.reduce(function (s, i) { return s + (Number(i.total_amount) || 0); }, 0);
+        if (!total) {
+            $('ovDonut').innerHTML = '';
+            $('ovDonutLegend').innerHTML = '<div class="empty">Chưa có chi tiêu trong kỳ.</div>';
+            return;
+        }
+        var R = 62, C = 2 * Math.PI * R, offset = 0, arcs = '';
+        var top = items.slice(0, 8);
+        var rest = items.slice(8).reduce(function (s, i) { return s + (Number(i.total_amount) || 0); }, 0);
+        if (rest > 0) top = top.concat([{ name: 'Khác', total_amount: rest }]);
+
+        top.forEach(function (item, index) {
+            var value = Number(item.total_amount) || 0;
+            var len = C * value / total;
+            arcs += '<circle cx="80" cy="80" r="' + R + '" fill="none" stroke="' + PALETTE[index % PALETTE.length]
+                + '" stroke-width="24" stroke-dasharray="' + len.toFixed(2) + ' ' + (C - len).toFixed(2)
+                + '" stroke-dashoffset="' + (-offset).toFixed(2) + '" transform="rotate(-90 80 80)"></circle>';
+            offset += len;
+        });
+
+        $('ovDonut').innerHTML = '<svg viewBox="0 0 160 160" width="180" height="180" role="img" aria-label="Biểu đồ chi theo danh mục">'
+            + arcs
+            + '<text x="80" y="74" text-anchor="middle" fill="#9CA3AF" font-size="10">Tổng chi</text>'
+            + '<text x="80" y="92" text-anchor="middle" fill="#F3F4F6" font-size="13" font-weight="600">'
+            + esc(compact(totalText || total)) + '</text></svg>';
+
+        $('ovDonutLegend').innerHTML = top.map(function (item, index) {
+            var value = Number(item.total_amount) || 0;
+            return '<div class="item"><span class="dot" style="background:' + PALETTE[index % PALETTE.length] + '"></span>'
+                + '<span>' + esc(item.name) + '</span>'
+                + '<span class="val">' + esc(vnd(value)) + ' · ' + (value * 100 / total).toFixed(1).replace('.', ',') + ' %</span></div>';
+        }).join('');
+    }
+
+    /** Biểu đồ cột thu/chi theo tháng vẽ bằng SVG thuần. */
+    function renderBars(months) {
+        if (!months.length) { $('ovBars').innerHTML = '<div class="empty">Chưa có dữ liệu.</div>'; return; }
+        var max = 1;
+        months.forEach(function (m) {
+            max = Math.max(max, Number(m.income) || 0, Number(m.expense) || 0);
+        });
+        var slot = 46, barW = 15, H = 150, gap = 12, left = 8;
+        var width = left * 2 + months.length * slot;
+        var bars = '', labels = '';
+        months.forEach(function (m, index) {
+            var x = left + index * slot + gap / 2;
+            var hi = H * ((Number(m.income) || 0) / max);
+            var he = H * ((Number(m.expense) || 0) / max);
+            bars += '<rect x="' + x + '" y="' + (H - hi) + '" width="' + barW + '" height="' + Math.max(hi, 0.6)
+                + '" rx="3" fill="#34D399"></rect>';
+            bars += '<rect x="' + (x + barW + 3) + '" y="' + (H - he) + '" width="' + barW + '" height="' + Math.max(he, 0.6)
+                + '" rx="3" fill="#EF4444"></rect>';
+            labels += '<text x="' + (x + barW) + '" y="' + (H + 15) + '" text-anchor="middle" fill="#9CA3AF" font-size="10">'
+                + esc(String(m.month).slice(5)) + '</text>';
+        });
+        $('ovBars').innerHTML = '<svg viewBox="0 0 ' + width + ' ' + (H + 26) + '" width="100%" height="190" role="img" aria-label="Biểu đồ thu chi theo tháng">'
+            + '<line x1="0" y1="' + H + '" x2="' + width + '" y2="' + H + '" stroke="#232F3E"></line>'
+            + bars + labels + '</svg>'
+            + '<div class="legend" style="flex-direction:row;gap:18px">'
+            + '<div class="item"><span class="dot" style="background:#34D399"></span><span>Thu</span></div>'
+            + '<div class="item"><span class="dot" style="background:#EF4444"></span><span>Chi</span></div></div>';
+    }
+
+    // ------------------------------------------------------------------ giao dịch
+    function loadTransactions() {
+        var q = ['page=' + state.tx.page, 'limit=20'];
+        if (state.tx.type) q.push('type=' + encodeURIComponent(state.tx.type));
+        if (state.tx.category_id) q.push('category_id=' + encodeURIComponent(state.tx.category_id));
+        if (state.tx.q) q.push('q=' + encodeURIComponent(state.tx.q));
+
+        api('GET', '/api/transactions?' + q.join('&'))
+            .then(function (data) {
+                state.lastTx = data;
+                var rows = (data.transactions || []).map(function (t) {
+                    var income = String(t.type).toUpperCase() === 'INCOME';
+                    return '<tr>'
+                        + '<td>' + esc(t.transaction_date ? String(t.transaction_date).slice(0, 10) : '') + '</td>'
+                        + '<td>' + esc(t.category_name) + '</td>'
+                        + '<td>' + esc(t.note || '') + '</td>'
+                        + '<td>' + esc(t.wallet_name || '') + '</td>'
+                        + '<td>' + esc(t.created_by_name || '') + '</td>'
+                        + '<td><span class="tag ' + (income ? 'in' : 'out') + '">' + (income ? 'Thu' : 'Chi') + '</span></td>'
+                        + '<td class="num ' + (income ? 'amount-in' : 'amount-out') + '">' + esc(vnd(t.amount)) + '</td>'
+                        + '<td class="num">'
+                        + '<button class="small" data-edit="' + esc(t.transaction_id) + '">Sửa</button> '
+                        + '<button class="small danger" data-del="' + esc(t.transaction_id) + '">Xoá</button>'
+                        + '</td></tr>';
+                }).join('');
+
+                $('txTable').innerHTML = rows
+                    ? '<table><thead><tr><th>Ngày</th><th>Danh mục</th><th>Ghi chú</th><th>Ví</th><th>Người tạo</th>'
+                      + '<th>Loại</th><th class="num">Số tiền</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>'
+                    : '<div class="empty">Không có giao dịch nào khớp bộ lọc.</div>';
+
+                var s = data.summary || {};
+                $('txSummary').innerHTML = 'Tổng <b>' + (data.total || 0) + '</b> giao dịch · Thu '
+                    + esc(vnd(s.income)) + ' · Chi ' + esc(vnd(s.expense)) + ' · Số dư ' + esc(vnd(data.balance));
+                $('txPage').textContent = 'Trang ' + (data.page || 1) + '/' + (data.total_pages || 1);
+                $('txPrev').disabled = (data.page || 1) <= 1;
+                $('txNext').disabled = !data.has_more;
+            })
+            .catch(function (err) { toast(err.message, 'err'); });
+    }
+
+    function categoryOptions(selected, type) {
+        return state.categories
+            .filter(function (c) { return !type || String(c.type).toUpperCase() === type; })
+            .map(function (c) {
+                return '<option value="' + esc(c.category_id) + '"' + (String(c.category_id) === String(selected) ? ' selected' : '') + '>'
+                    + esc(c.name) + ' (' + (String(c.type).toUpperCase() === 'INCOME' ? 'Thu' : 'Chi') + ')</option>';
+            }).join('');
+    }
+
+    function walletOptions(selected) {
+        return state.wallets.map(function (w) {
+            return '<option value="' + esc(w.wallet_id) + '"' + (String(w.wallet_id) === String(selected) ? ' selected' : '') + '>'
+                + esc(w.name) + ' — ' + esc(vnd(w.balance)) + '</option>';
+        }).join('');
+    }
+
+    function openModal(title, bodyHtml, onSubmit, submitLabel) {
+        var wrap = document.createElement('div');
+        wrap.id = 'modal';
+        wrap.innerHTML = '<div class="box"><h2>' + esc(title) + '</h2><form id="modalForm">' + bodyHtml
+            + '<div class="actions"><button type="button" id="modalCancel">Huỷ</button>'
+            + '<button type="submit" class="primary">' + esc(submitLabel || 'Lưu') + '</button></div></form></div>';
+        document.body.appendChild(wrap);
+        function close() { wrap.remove(); }
+        wrap.querySelector('#modalCancel').addEventListener('click', close);
+        wrap.addEventListener('click', function (e) { if (e.target === wrap) close(); });
+        wrap.querySelector('#modalForm').addEventListener('submit', function (e) {
+            e.preventDefault();
+            onSubmit(new FormData(e.target), close);
+        });
+    }
+
+    function txFormBody(tx) {
+        var isEdit = !!tx;
+        var type = tx ? String(tx.type).toUpperCase() : 'EXPENSE';
+        return ''
+            + '<div class="field"><label>Loại giao dịch</label><select name="type" id="fType">'
+            + '<option value="EXPENSE"' + (type === 'EXPENSE' ? ' selected' : '') + '>Chi tiêu</option>'
+            + '<option value="INCOME"' + (type === 'INCOME' ? ' selected' : '') + '>Thu nhập</option></select></div>'
+            + (isEdit ? '' : '<div class="field"><label>Danh mục</label><select name="category_id" id="fCategory">'
+                + categoryOptions(null, type) + '</select></div>')
+            + '<div class="field"><label>Số tiền (VND)</label><input name="amount" type="number" min="1" step="1000" required value="'
+            + (tx ? esc(tx.amount) : '') + '"></div>'
+            + '<div class="field"><label>Ngày giao dịch</label><input name="transaction_date" type="date" value="'
+            + (tx && tx.transaction_date ? esc(String(tx.transaction_date).slice(0, 10)) : todayISO()) + '"></div>'
+            + (isEdit ? '<p class="muted" style="font-size:12px">API chỉ cho sửa số tiền, loại và ngày. Muốn đổi danh mục/ghi chú thì xoá rồi thêm lại.</p>'
+                : '<div class="field"><label>Ví (không bắt buộc)</label><select name="wallet_id"><option value="">— Không gắn ví —</option>'
+                  + walletOptions(null) + '</select></div>'
+                  + '<div class="field"><label>Ghi chú</label><input name="note" maxlength="255" placeholder="Ví dụ: Ăn trưa"></div>');
+    }
+
+    function bindTxFormTypeSwitch() {
+        var fType = $('fType'), fCategory = $('fCategory');
+        if (!fType || !fCategory) return;
+        fType.addEventListener('change', function () {
+            fCategory.innerHTML = categoryOptions(null, fType.value);
+        });
+    }
+
+    function addTransaction() {
+        openModal('Thêm giao dịch', txFormBody(null), function (fd, close) {
+            var body = {
+                type: fd.get('type'),
+                category_id: Number(fd.get('category_id')),
+                amount: Number(fd.get('amount')),
+                transaction_date: fd.get('transaction_date')
+            };
+            if (fd.get('wallet_id')) body.wallet_id = Number(fd.get('wallet_id'));
+            if (fd.get('note')) body.note = String(fd.get('note'));
+            api('POST', '/api/transactions', body)
+                .then(function () { close(); toast('Đã thêm giao dịch', 'ok'); loadTransactions(); loadOverview(); })
+                .catch(function (err) { toast(err.message, 'err'); });
+        }, 'Thêm');
+        bindTxFormTypeSwitch();
+    }
+
+    function editTransaction(id) {
+        var tx = ((state.lastTx && state.lastTx.transactions) || []).filter(function (t) {
+            return String(t.transaction_id) === String(id);
+        })[0];
+        if (!tx) return;
+        openModal('Sửa giao dịch', txFormBody(tx), function (fd, close) {
+            api('PUT', '/api/transactions/' + encodeURIComponent(id), {
+                type: fd.get('type'),
+                amount: Number(fd.get('amount')),
+                transaction_date: fd.get('transaction_date')
+            }).then(function () { close(); toast('Đã cập nhật giao dịch', 'ok'); loadTransactions(); loadOverview(); })
+              .catch(function (err) { toast(err.message, 'err'); });
+        }, 'Cập nhật');
+    }
+
+    function deleteTransaction(id) {
+        if (!confirm('Xoá giao dịch #' + id + '? Số dư ví sẽ được hoàn lại.')) return;
+        api('DELETE', '/api/transactions/' + encodeURIComponent(id))
+            .then(function () { toast('Đã xoá giao dịch', 'ok'); loadTransactions(); loadOverview(); })
+            .catch(function (err) { toast(err.message, 'err'); });
+    }
+
+    // ------------------------------------------------------------------ danh mục
+    function loadCategories() {
+        api('GET', '/api/categories').then(function (rows) {
+            state.categories = Array.isArray(rows) ? rows : [];
+            $('txCategory').innerHTML = '<option value="">Tất cả danh mục</option>'
+                + state.categories.map(function (c) {
+                    return '<option value="' + esc(c.category_id) + '">' + esc(c.name) + '</option>';
+                }).join('');
+
+            $('catTable').innerHTML = state.categories.length
+                ? '<table><thead><tr><th>#</th><th>Tên danh mục</th><th>Loại</th><th></th></tr></thead><tbody>'
+                  + state.categories.map(function (c) {
+                      var income = String(c.type).toUpperCase() === 'INCOME';
+                      return '<tr><td class="muted">' + esc(c.category_id) + '</td><td>' + esc(c.name) + '</td>'
+                          + '<td><span class="tag ' + (income ? 'in' : 'out') + '">' + (income ? 'Thu nhập' : 'Chi tiêu') + '</span></td>'
+                          + '<td class="num"><button class="small" data-cat-edit="' + esc(c.category_id) + '">Sửa</button> '
+                          + '<button class="small danger" data-cat-del="' + esc(c.category_id) + '">Xoá</button></td></tr>';
+                  }).join('') + '</tbody></table>'
+                : '<div class="empty">Chưa có danh mục nào.</div>';
+        }).catch(function (err) { toast(err.message, 'err'); });
+    }
+
+    function categoryFormBody(cat) {
+        var type = cat ? String(cat.type).toUpperCase() : 'EXPENSE';
+        return '<div class="field"><label>Tên danh mục</label><input name="name" maxlength="60" required value="'
+            + (cat ? esc(cat.name) : '') + '"></div>'
+            + '<div class="field"><label>Loại</label><select name="type">'
+            + '<option value="EXPENSE"' + (type === 'EXPENSE' ? ' selected' : '') + '>Chi tiêu</option>'
+            + '<option value="INCOME"' + (type === 'INCOME' ? ' selected' : '') + '>Thu nhập</option></select></div>';
+    }
+
+    function addCategory() {
+        openModal('Thêm danh mục', categoryFormBody(null), function (fd, close) {
+            api('POST', '/api/categories', { name: fd.get('name'), type: fd.get('type') })
+                .then(function () { close(); toast('Đã thêm danh mục', 'ok'); loadCategories(); })
+                .catch(function (err) { toast(err.message, 'err'); });
+        }, 'Thêm');
+    }
+
+    function editCategory(id) {
+        var cat = state.categories.filter(function (c) { return String(c.category_id) === String(id); })[0];
+        if (!cat) return;
+        openModal('Sửa danh mục', categoryFormBody(cat), function (fd, close) {
+            api('PUT', '/api/categories/' + encodeURIComponent(id), { name: fd.get('name'), type: fd.get('type') })
+                .then(function () { close(); toast('Đã cập nhật danh mục', 'ok'); loadCategories(); })
+                .catch(function (err) { toast(err.message, 'err'); });
+        }, 'Cập nhật');
+    }
+
+    function deleteCategory(id) {
+        if (!confirm('Xoá danh mục #' + id + '? Danh mục còn giao dịch sẽ không xoá được.')) return;
+        api('DELETE', '/api/categories/' + encodeURIComponent(id))
+            .then(function () { toast('Đã xoá danh mục', 'ok'); loadCategories(); })
+            .catch(function (err) { toast(err.message, 'err'); });
+    }
+
+    // ------------------------------------------------------------------ ví
+    var WALLET_TYPES = [
+        ['CASH', 'Tiền mặt'], ['BANK', 'Ngân hàng'], ['EWALLET', 'Ví điện tử'],
+        ['CREDIT', 'Thẻ tín dụng'], ['SAVINGS', 'Tiết kiệm'], ['OTHER', 'Khác']
+    ];
+    function walletTypeLabel(code) {
+        var found = WALLET_TYPES.filter(function (t) { return t[0] === String(code).toUpperCase(); })[0];
+        return found ? found[1] : String(code || '');
+    }
+
+    function loadWallets() {
+        api('GET', '/api/wallets').then(function (data) {
+            state.wallets = data.wallets || [];
+            $('walTotal').innerHTML = 'Tổng tài sản quy đổi: <b>' + esc(vnd(data.total_balance)) + '</b> (' + esc(data.base_currency) + ')'
+                + ' · ' + state.wallets.filter(function (w) { return !w.is_archived; }).length + ' ví đang dùng';
+
+            $('walTable').innerHTML = state.wallets.length
+                ? '<table><thead><tr><th>#</th><th>Tên ví</th><th>Loại</th><th>Tiền tệ</th>'
+                  + '<th class="num">Số dư</th><th>Vai trò</th><th>Trạng thái</th><th></th></tr></thead><tbody>'
+                  + state.wallets.map(function (w) {
+                      return '<tr><td class="muted">' + esc(w.wallet_id) + '</td>'
+                          + '<td>' + esc(w.name) + (Number(w.pending_approvals) > 0 ? ' <span class="tag warn">' + w.pending_approvals + ' chờ duyệt</span>' : '') + '</td>'
+                          + '<td>' + esc(walletTypeLabel(w.type)) + '</td>'
+                          + '<td>' + esc(w.currency) + '</td>'
+                          + '<td class="num">' + esc(vnd(w.balance)) + '</td>'
+                          + '<td>' + esc(w.my_role === 'OWNER' ? 'Chủ ví' : 'Thành viên') + '</td>'
+                          + '<td>' + (w.is_archived ? '<span class="tag">Đã lưu trữ</span>' : '<span class="tag in">Đang dùng</span>') + '</td>'
+                          + '<td class="num"><button class="small" data-wal-edit="' + esc(w.wallet_id) + '">Sửa</button> '
+                          + '<button class="small danger" data-wal-del="' + esc(w.wallet_id) + '">Lưu trữ</button></td></tr>';
+                  }).join('') + '</tbody></table>'
+                : '<div class="empty">Chưa có ví nào.</div>';
+        }).catch(function (err) { toast(err.message, 'err'); });
+    }
+
+    function walletFormBody(wallet) {
+        return '<div class="field"><label>Tên ví</label><input name="name" maxlength="80" required value="'
+            + (wallet ? esc(wallet.name) : '') + '"></div>'
+            + '<div class="field"><label>Loại ví</label><select name="type">'
+            + WALLET_TYPES.map(function (t) {
+                return '<option value="' + t[0] + '"' + (wallet && String(wallet.type).toUpperCase() === t[0] ? ' selected' : '') + '>'
+                    + t[1] + '</option>';
+            }).join('') + '</select></div>'
+            + (wallet ? '' : '<div class="field"><label>Số dư ban đầu</label><input name="opening_balance" type="number" step="1000" value="0"></div>');
+    }
+
+    function addWallet() {
+        openModal('Thêm ví', walletFormBody(null), function (fd, close) {
+            api('POST', '/api/wallets', {
+                name: fd.get('name'),
+                type: fd.get('type'),
+                opening_balance: Number(fd.get('opening_balance') || 0)
+            }).then(function () { close(); toast('Đã tạo ví', 'ok'); loadWallets(); loadOverview(); })
+              .catch(function (err) { toast(err.message, 'err'); });
+        }, 'Tạo ví');
+    }
+
+    function editWallet(id) {
+        var wallet = state.wallets.filter(function (w) { return String(w.wallet_id) === String(id); })[0];
+        if (!wallet) return;
+        openModal('Sửa ví', walletFormBody(wallet), function (fd, close) {
+            api('PUT', '/api/wallets/' + encodeURIComponent(id), { name: fd.get('name'), type: fd.get('type') })
+                .then(function () { close(); toast('Đã cập nhật ví', 'ok'); loadWallets(); })
+                .catch(function (err) { toast(err.message, 'err'); });
+        }, 'Cập nhật');
+    }
+
+    function archiveWallet(id) {
+        if (!confirm('Lưu trữ ví #' + id + '? Lịch sử giao dịch vẫn được giữ.')) return;
+        api('DELETE', '/api/wallets/' + encodeURIComponent(id))
+            .then(function () { toast('Đã lưu trữ ví', 'ok'); loadWallets(); loadOverview(); })
+            .catch(function (err) { toast(err.message, 'err'); });
+    }
+
+    // ------------------------------------------------------------------ điều hướng
+    var TABS = ['overview', 'transactions', 'categories', 'wallets', 'about'];
+
+    /** Chuyển tab; ghi tab vào hash (#transactions…) để mở thẳng được một màn hình khi chụp ảnh/quay demo. */
+    function showTab(name) {
+        if (TABS.indexOf(name) === -1) name = 'overview';
+        state.tab = name;
+        if (location.hash !== '#' + name) location.hash = name;
+        Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (btn) {
+            btn.classList.toggle('active', btn.dataset.tab === name);
+        });
+        TABS.forEach(function (tab) {
+            $('panel-' + tab).classList.toggle('hidden', tab !== name);
+        });
+    }
+
+    // ------------------------------------------------------------------ sự kiện
+    document.addEventListener('DOMContentLoaded', function () {
+        $('lgSubmit').addEventListener('click', doLogin);
+        $('lgPassword').addEventListener('keydown', function (e) { if (e.key === 'Enter') doLogin(); });
+        $('lgEmail').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('lgPassword').focus(); });
+        $('btnLogout').addEventListener('click', function () { doLogout(); });
+
+        Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (btn) {
+            btn.addEventListener('click', function () { showTab(btn.dataset.tab); });
+        });
+        window.addEventListener('hashchange', function () { showTab((location.hash || '').replace('#', '')); });
+
+        $('ovMonth').addEventListener('change', function () { state.month = $('ovMonth').value || currentMonth(); loadOverview(); });
+        $('ovReload').addEventListener('click', loadOverview);
+
+        $('txFilter').addEventListener('click', function () {
+            state.tx.page = 1;
+            state.tx.type = $('txType').value;
+            state.tx.category_id = $('txCategory').value;
+            state.tx.q = $('txQuery').value.trim();
+            loadTransactions();
+        });
+        $('txReset').addEventListener('click', function () {
+            $('txType').value = ''; $('txCategory').value = ''; $('txQuery').value = '';
+            state.tx = { page: 1, type: '', category_id: '', q: '' };
+            loadTransactions();
+        });
+        $('txQuery').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('txFilter').click(); });
+        $('txPrev').addEventListener('click', function () { if (state.tx.page > 1) { state.tx.page--; loadTransactions(); } });
+        $('txNext').addEventListener('click', function () { state.tx.page++; loadTransactions(); });
+        $('txAdd').addEventListener('click', addTransaction);
+
+        $('catAdd').addEventListener('click', addCategory);
+        $('walAdd').addEventListener('click', addWallet);
+
+        // Nút trong bảng sinh động: bắt sự kiện ở cấp tài liệu thay vì gắn từng nút.
+        document.addEventListener('click', function (e) {
+            var el = e.target;
+            if (!el || !el.dataset) return;
+            if (el.dataset.edit) editTransaction(el.dataset.edit);
+            else if (el.dataset.del) deleteTransaction(el.dataset.del);
+            else if (el.dataset.catEdit) editCategory(el.dataset.catEdit);
+            else if (el.dataset.catDel) deleteCategory(el.dataset.catDel);
+            else if (el.dataset.walEdit) editWallet(el.dataset.walEdit);
+            else if (el.dataset.walDel) archiveWallet(el.dataset.walDel);
+        });
+
+        $('ovMonth').value = currentMonth();
+
+        if (state.token) {
+            // Token còn trong máy: thử gọi một endpoint nhẹ để biết còn hiệu lực không.
+            api('GET', '/api/auth/me')
+                .then(function (me) { state.user = me.user || me; showApp(); })
+                .catch(function () { doLogout(); });
+        } else {
+            showLogin();
+        }
+    });
+})();
+</script>
+</body>
+</html>

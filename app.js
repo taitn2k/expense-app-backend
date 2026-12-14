@@ -1,3 +1,4 @@
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -42,6 +43,10 @@ function createApp() {
         const { buildSwaggerSpec } = require('./config/swagger');
         app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(buildSwaggerSpec()));
     }
+    // Trang quản trị (web-admin) cho đồ án: một file HTML tự chứa ở public/index.html,
+    // dùng chính REST API bên dưới nên không cần endpoint riêng.
+    app.use('/admin', express.static(path.join(__dirname, 'public')));
+
     app.use('/api', routes);
 
     app.use(notFoundHandler);
