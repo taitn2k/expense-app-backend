@@ -69,6 +69,34 @@ function assertStrongSecret(rawSecret, { production = isProduction } = {}) {
     }
 }
 
+/**
+ * Chế độ OTP dev: bật khi khai báo rõ OTP_DEV_MODE=true, hoặc khi thiếu cấu hình Gmail.
+ * Tách thành hàm thuần để phần chốt bên dưới và giá trị xuất ra dùng chung một định nghĩa.
+ */
+function resolveOtpDevMode(rawDevMode, user, pass) {
+    return String(rawDevMode || '').toLowerCase() === 'true' || !user || !pass;
+}
+
+/**
+ * Ở production, từ chối khởi động khi OTP vẫn ở chế độ dev.
+ * Lý do: chế độ dev in mã OTP ra log của service, mà chỉ cần đọc log là xác thực được tài khoản và
+ * đặt lại mật khẩu của bất kỳ email nào đã đăng ký - tức chiếm tài khoản. Trước đây việc thiếu
+ * SMTP_USER/SMTP_PASS chỉ làm hệ thống âm thầm rơi về chế độ dev, không ai biết; giờ nó chặn hẳn.
+ */
+function assertSmtpConfigured(rawDevMode, { user, pass, production = isProduction } = {}) {
+    if (!production) return;
+
+    const explicit = String(rawDevMode || '').toLowerCase() === 'true';
+    if (!explicit && user && pass) return;
+
+    const reason = explicit ? 'OTP_DEV_MODE=true' : `thiếu ${!user ? 'SMTP_USER' : 'SMTP_PASS'}`;
+    throw new Error(
+        `Ở production không được chạy chế độ OTP dev (${reason}): mã OTP sẽ bị ghi ra log của service, `
+        + 'ai đọc được log là đăng ký được tài khoản và đặt lại mật khẩu của bất kỳ email nào. '
+        + 'Đặt SMTP_USER (Gmail) + SMTP_PASS (App Password 16 ký tự) và OTP_DEV_MODE=false.'
+    );
+}
+
 const jwtSecret = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
 
 if (!process.env.JWT_SECRET && !isTest) {
@@ -78,9 +106,12 @@ assertStrongSecret(process.env.JWT_SECRET, { production: isProduction });
 
 const smtpUser = process.env.SMTP_USER || '';
 const smtpPass = process.env.SMTP_PASS || '';
+assertSmtpConfigured(process.env.OTP_DEV_MODE, { user: smtpUser, pass: smtpPass, production: isProduction });
 
 module.exports = {
     assertStrongSecret,
+    assertSmtpConfigured,
+    resolveOtpDevMode,
     isSwaggerEnabled,
     isTest,
     env: process.env.NODE_ENV || 'development',
@@ -104,7 +135,7 @@ module.exports = {
 
     smtp: { user: smtpUser, pass: smtpPass },
     // Bật chế độ dev khi chưa cấu hình Gmail App Password (OTP in ra console server)
-    otpDevMode: String(process.env.OTP_DEV_MODE || '').toLowerCase() === 'true' || !smtpUser || !smtpPass,
+    otpDevMode: resolveOtpDevMode(process.env.OTP_DEV_MODE, smtpUser, smtpPass),
 
     // Chống dò mật khẩu / spam OTP. Trong môi trường test thì tắt để test ổn định.
     rateLimit: {
