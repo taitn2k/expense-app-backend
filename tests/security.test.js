@@ -1,6 +1,7 @@
 const config = require('../config');
 const { isSwaggerEnabled } = require('../config');
 const { userKeyGenerator } = require('../middlewares/rateLimit');
+const { buildSwaggerSpec } = require('../config/swagger');
 
 describe('Hạn mức theo tài khoản (thay vì theo IP)', () => {
     test('mỗi tài khoản có khoá riêng', () => {
@@ -37,6 +38,20 @@ describe('Trang /api-docs chỉ mở ngoài production', () => {
 
     test('giá trị đang dùng trong config là boolean', () => {
         expect(typeof config.swagger.enabled).toBe('boolean');
+    });
+});
+
+/**
+ * URL servers từng bị hardcode `http://localhost:<port>` nên trang /api-docs mở trên production vẫn
+ * gọi vào máy đang xem: bấm "Try it out" là lỗi mạng. URL tương đối để Swagger UI dùng chính host
+ * đang phục vụ trang, đúng cho cả localhost lẫn Render.
+ */
+describe('Swagger UI gọi đúng host đang phục vụ trang', () => {
+    test('URL server là tương đối và không còn localhost', () => {
+        const spec = buildSwaggerSpec();
+        expect(spec.servers).toHaveLength(1);
+        expect(spec.servers[0].url).toBe('/');
+        expect(JSON.stringify(spec)).not.toContain('localhost');
     });
 });
 

@@ -1,7 +1,5 @@
 // Tài liệu OpenAPI 3.0 của API "Sổ thu chi NT118".
 // Danh sách endpoint được khai báo ngắn gọn ở đây để Swagger UI luôn khớp với routes/index.js.
-const config = require('./index');
-
 const d = (method, path, summary, tag) => ({ method, path, summary, tag });
 
 const ENDPOINTS = [
@@ -126,7 +124,9 @@ function buildSwaggerSpec() {
             description: 'API quản lý thu chi cá nhân (Express + PostgreSQL) cho app Android Java. '
                 + 'Bảo mật: helmet, rate-limit, JWT access token + refresh token, validate dữ liệu vào.'
         },
-        servers: [{ url: `http://localhost:${config.port}` }],
+        // URL tương đối: Swagger UI gọi đúng host đang phục vụ trang /api-docs. Trước đây hardcode
+        // http://localhost:<port> nên mở trên Render mà bấm "Try it out" là gọi vào máy đang xem.
+        servers: [{ url: '/' }],
         components: {
             securitySchemes: {
                 bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }
