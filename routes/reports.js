@@ -16,8 +16,12 @@ router.use(cached());
 const dateQuery = {
     from: [R.date('Từ ngày')],
     to: [R.date('Đến ngày')],
-    month: [],
+    month: [R.month('Tháng')],
+    on_date: [R.date('Mốc so sánh')],
     type: [R.oneOf('Loại', ['INCOME', 'EXPENSE'])],
+    // Ví/danh mục 0 nghĩa là "tất cả" nên cho phép từ 0 trở lên.
+    wallet_id: [R.int('Ví'), R.min('Ví', 0)],
+    category_id: [R.int('Danh mục'), R.min('Danh mục', 0)],
     limit: [R.int('limit'), R.min('limit', 1), R.max('limit', 50)]
 };
 

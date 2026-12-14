@@ -13,7 +13,9 @@ router.post('/approvals/:approvalId/review', validate({
     body: { decision: [R.required('Quyết định'), R.oneOf('Quyết định', ['APPROVE', 'REJECT'])] }
 }), asyncHandler(controller.reviewApproval));
 
-router.get('/', asyncHandler(controller.index));
+router.get('/', validate({
+    query: { include_archived: [R.boolean('Bao gồm ví đã lưu trữ')] }
+}), asyncHandler(controller.index));
 router.post('/', validate({
     body: {
         name: [R.required('Tên ví'), R.maxLength('Tên ví', 80)],
@@ -35,7 +37,13 @@ router.post('/transfer', validate({
     }
 }), asyncHandler(controller.transfer));
 
-router.get('/transfers', asyncHandler(controller.transfers));
+router.get('/transfers', validate({
+    query: {
+        wallet_id: [R.int('Ví'), R.min('Ví', 1)],
+        from: [R.date('Từ ngày')],
+        to: [R.date('Đến ngày')]
+    }
+}), asyncHandler(controller.transfers));
 
 /** @openapi /api/wallets/:id/reconcile: đối chiếu số dư thực tế, sinh giao dịch điều chỉnh */
 router.post('/:id/reconcile', validate({
@@ -58,7 +66,9 @@ router.put('/:id', validate({
 }), asyncHandler(controller.update));
 router.delete('/:id/history', asyncHandler(controller.destroyWithHistory));
 router.delete('/:id', asyncHandler(controller.destroy));
-router.get('/:id/ledger', asyncHandler(controller.ledger));
+router.get('/:id/ledger', validate({
+    query: { from: [R.date('Từ ngày')], to: [R.date('Đến ngày')] }
+}), asyncHandler(controller.ledger));
 router.get('/:id/activity', asyncHandler(controller.activity));
 router.get('/:id/approvals', asyncHandler(controller.approvals));
 /** @openapi /api/wallets/:id/approvals/rejected: khoản chi đã bị chủ ví từ chối */

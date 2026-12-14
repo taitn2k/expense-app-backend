@@ -37,6 +37,19 @@ const RULES = {
         if (value === undefined || value === null || value === '') return null;
         return Number.isNaN(Date.parse(String(value))) ? `${label} không phải ngày hợp lệ` : null;
     },
+    /**
+     * Tháng dạng YYYY-MM. Trước đây các báo cáo khai luật rỗng (month: []) nên "2026-13" hay "abc"
+     * vẫn lọt xuống tầng tính toán và bị âm thầm bỏ qua, trả về số liệu của tháng mặc định.
+     */
+    month: (label) => (value) => {
+        if (value === undefined || value === null || value === '') return null;
+        return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(value).trim())
+            ? null
+            : `${label} phải theo dạng YYYY-MM (ví dụ 2026-12)`;
+    },
+    array: (label) => (value) => (value !== undefined && value !== null && !Array.isArray(value)
+        ? `${label} phải là mảng`
+        : null),
     currency: (label) => (value) => (value && !/^[A-Za-z]{3}$/.test(String(value))
         ? `${label} phải là mã tiền tệ 3 ký tự (ví dụ VND)`
         : null),

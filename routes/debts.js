@@ -7,7 +7,13 @@ const { authMiddleware } = require('../middlewares/auth');
 router.use(authMiddleware);
 
 /** @openapi /api/debts: nợ - cho vay có lãi suất và kỳ trả */
-router.get('/', asyncHandler(controller.index));
+router.get('/', validate({
+    query: {
+        direction: [R.oneOf('Chiều khoản nợ', ['LENT', 'BORROWED'])],
+        status: [R.oneOf('Trạng thái', ['OPEN', 'CLOSED'])],
+        q: [R.maxLength('Từ khoá', 120)]
+    }
+}), asyncHandler(controller.index));
 
 
 

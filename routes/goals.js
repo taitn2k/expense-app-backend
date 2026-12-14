@@ -7,7 +7,9 @@ const { authMiddleware } = require('../middlewares/auth');
 router.use(authMiddleware);
 
 /** @openapi /api/goals: mục tiêu tiết kiệm gắn ví */
-router.get('/', asyncHandler(controller.index));
+router.get('/', validate({
+    query: { status: [R.oneOf('Trạng thái', ['ACTIVE', 'DONE', 'CANCELLED'])] }
+}), asyncHandler(controller.index));
 
 router.post('/', validate({
     body: {

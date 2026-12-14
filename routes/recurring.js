@@ -9,7 +9,9 @@ const FREQUENCIES = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'];
 router.use(authMiddleware);
 
 /** @openapi /api/recurring: giao dịch định kỳ, cron tự sinh khi tới hạn */
-router.get('/', asyncHandler(controller.index));
+router.get('/', validate({
+    query: { include_inactive: [R.boolean('Bao gồm mục đã tắt')] }
+}), asyncHandler(controller.index));
 
 /** @openapi /api/recurring/run: sinh ngay các giao dịch tới hạn (dùng để demo/kiểm thử cron) */
 router.post('/run', validate({ body: { as_of: [R.date('Ngày chạy')] } }), asyncHandler(controller.runNow));

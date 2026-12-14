@@ -24,6 +24,24 @@ describe('Luật kiểm tra dữ liệu vào', () => {
         expect(RULES.date('Ngày')('khong-phai-ngay')).toBe('Ngày không phải ngày hợp lệ');
     });
 
+    test('RULES.month chỉ nhận dạng YYYY-MM và bỏ qua giá trị rỗng', () => {
+        expect(RULES.month('Tháng')('2026-12')).toBeNull();
+        expect(RULES.month('Tháng')('2026-01')).toBeNull();
+        expect(RULES.month('Tháng')('')).toBeNull();
+        expect(RULES.month('Tháng')(undefined)).toBeNull();
+        expect(RULES.month('Tháng')('2026-13')).toContain('YYYY-MM');
+        expect(RULES.month('Tháng')('2026-00')).toContain('YYYY-MM');
+        expect(RULES.month('Tháng')('2026-1')).toContain('YYYY-MM');
+        expect(RULES.month('Tháng')('12/2026')).toContain('YYYY-MM');
+    });
+
+    test('RULES.array từ chối giá trị không phải mảng', () => {
+        expect(RULES.array('Danh sách thao tác')('khong-phai-mang')).toBe('Danh sách thao tác phải là mảng');
+        expect(RULES.array('Danh sách thao tác')({ a: 1 })).toBe('Danh sách thao tác phải là mảng');
+        expect(RULES.array('Danh sách thao tác')([])).toBeNull();
+        expect(RULES.array('Danh sách thao tác')(undefined)).toBeNull();
+    });
+
     test('collectErrors gom lỗi của nhiều trường', () => {
         const errors = collectErrors({ email: 'sai' }, { email: [RULES.required('Email'), RULES.email('Email')] });
         expect(errors).toEqual(['Email không hợp lệ']);

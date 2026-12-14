@@ -13,7 +13,7 @@ router.use(cached());
 /** @openapi /api/insights: gợi ý tài chính theo luật (tỉ lệ tiết kiệm, xu hướng danh mục, cảnh báo ngân sách, dự báo) */
 router.get('/', validate({
     query: {
-        month: [R.string('Tháng')]
+        month: [R.month('Tháng')]
     }
 }), asyncHandler(controller.index));
 

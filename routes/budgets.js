@@ -8,9 +8,16 @@ const PERIODS = ['WEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY'];
 
 router.use(authMiddleware);
 
+/** Tham số lọc của danh sách ngân sách: trước đây không được kiểm tra nên kỳ sai vẫn lọt xuống SQL. */
+const listQuery = {
+    month: [R.month('Tháng')],
+    period: [R.oneOf('Kỳ ngân sách', PERIODS)],
+    include_inactive: [R.boolean('Bao gồm ngân sách đã tắt')]
+};
+
 /** @openapi /api/budgets: ngân sách theo danh mục + theo kỳ, có cảnh báo và rollover */
-router.get('/', asyncHandler(controller.index));
-router.get('/alerts', asyncHandler(controller.alerts));
+router.get('/', validate({ query: listQuery }), asyncHandler(controller.index));
+router.get('/alerts', validate({ query: listQuery }), asyncHandler(controller.alerts));
 
 /** @openapi /api/budgets/envelopes: ngân sách chuyển tiếp cộng dồn nhiều kỳ */
 router.get('/envelopes', validate({
